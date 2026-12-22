@@ -17,7 +17,7 @@ import os
 from flask import (Flask, Response, abort, jsonify, redirect, render_template,
                    request, url_for)
 
-from railway import catalog as catalog_mod
+from railway import arduino_gen, catalog as catalog_mod
 from railway import db, model, render_svg, reports, routes
 from railway.model import blank_scheme, normalize_scheme
 
@@ -300,6 +300,39 @@ def api_export_all():
         mimetype="application/json; charset=utf-8",
         headers={"Content-Disposition": _attachment(f"shemy-stanciy-{stamp}", "json")},
     )
+
+
+@app.get("/api/schemes/<scheme_id>/arduino.ino")
+def api_export_arduino(scheme_id):
+    """Arduino-скетч станции по сохранённой схеме (совместим с stationLib)."""
+    record = _current_scheme(scheme_id)
+    sw_mode = request.args.get("sw_mode", "toggle")
+    try:
+        code = arduino_gen.build_sketch(record["scheme"], sw_mode=sw_mode)
+    except arduino_gen.ArduinoGenError as error:
+        return jsonify({"error": str(error)}), 422
+    title = record["scheme"]["meta"].get("title") or "station"
+    if request.args.get("download") in ("1", "true", "yes"):
+        return Response(
+            code,
+            mimetype="text/plain; charset=utf-8",
+            headers={"Content-Disposition": _attachment(title, "ino")},
+        )
+    return Response(code, mimetype="text/plain; charset=utf-8")
+
+
+@app.post("/api/arduino")
+def api_arduino_payload():
+    """Скетч по схеме из редактора (без сохранения)."""
+    payload = request.get_json(silent=True) or {}
+    scheme = normalize_scheme(payload.get("scheme") or payload)
+    sw_mode = payload.get("sw_mode") or request.args.get("sw_mode", "toggle")
+    sw_pin = payload.get("sw_pin") or request.args.get("sw_pin")
+    try:
+        result = arduino_gen.generate(scheme, sw_mode=sw_mode, sw_pin=sw_pin)
+    except arduino_gen.ArduinoGenError as error:
+        return jsonify({"error": str(error)}), 422
+    return jsonify(result)
 
 
 def _safe_name(value):
