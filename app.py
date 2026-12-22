@@ -18,7 +18,7 @@ from flask import (Flask, Response, abort, jsonify, redirect, render_template,
                    request, url_for)
 
 from railway import arduino_gen, catalog as catalog_mod
-from railway import db, model, render_svg, reports, routes
+from railway import db, model, render_svg, reports, routes, simuledu_tz
 from railway.model import blank_scheme, normalize_scheme
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -337,6 +337,35 @@ def api_arduino_payload():
                                       signal_mode=signal_mode)
     except arduino_gen.ArduinoGenError as error:
         return jsonify({"error": str(error)}), 422
+    return jsonify(result)
+
+
+@app.get("/api/schemes/<scheme_id>/simuledu-tz")
+def api_simuledu_tz(scheme_id):
+    """ТЗ оборудования для агента SimulEDU по сохранённой схеме."""
+    record = _current_scheme(scheme_id)
+    result = simuledu_tz.generate(record["scheme"])
+    title = record["scheme"]["meta"].get("title") or "station"
+    if request.args.get("download") in ("1", "true", "yes"):
+        return Response(
+            json.dumps(result["tz"], ensure_ascii=False, indent=2),
+            mimetype="application/json; charset=utf-8",
+            headers={"Content-Disposition": _attachment(
+                "tz-simuledu-" + title, "json")},
+        )
+    if request.args.get("format") == "text":
+        return Response(result["text"], mimetype="text/plain; charset=utf-8")
+    return jsonify(result)
+
+
+@app.post("/api/simuledu-tz")
+def api_simuledu_tz_payload():
+    """ТЗ оборудования по схеме из редактора (без сохранения)."""
+    payload = request.get_json(silent=True) or {}
+    scheme = normalize_scheme(payload.get("scheme") or payload)
+    result = simuledu_tz.generate(scheme)
+    if payload.get("format") == "text":
+        return Response(result["text"], mimetype="text/plain; charset=utf-8")
     return jsonify(result)
 
 

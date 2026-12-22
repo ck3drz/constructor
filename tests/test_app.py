@@ -22,7 +22,7 @@ os.environ["SCHEME_DB"] = _TMP_DB
 sys.path.insert(0, _BASE)
 
 from railway import (arduino_gen, catalog, db, geometry, model, render_svg,  # noqa: E402
-                     reports)
+                     reports, simuledu_tz)
 from railway import routes as routes_mod  # noqa: E402
 from railway.demo import demo_scheme  # noqa: E402
 
@@ -1157,6 +1157,146 @@ class ArduinoApiTest(unittest.TestCase):
             self.assertIn("SW_PIN_1", per_arrow.data.decode("utf-8"))
         finally:
             self.client.delete(f"/api/schemes/{scheme_id}")
+
+
+class SimulEduTzTest(unittest.TestCase):
+    """Генератор ТЗ оборудования для агента SimulEDU."""
+
+    def test_demo_tz(self):
+        result = simuledu_tz.generate(demo_scheme())
+        tz = result["tz"]
+        counts = tz["counts"]
+        self.assertEqual(counts["tracks"], 5)
+        self.assertEqual(counts["switches"], 10)
+        self.assertEqual(counts["signals"], 10)
+        self.assertEqual(counts["insulation"], 4)
+        self.assertEqual(counts["limitposts"], 3)
+        self.assertEqual(counts["bumpers"], 1)
+        self.assertEqual(counts["routes"], 19)
+        self.assertEqual(tz["station"]["station"], "Кузнецово")
+        self.assertEqual(tz["scope"]["minimal"], True)
+        self.assertIn("track", tz["scope"]["include"])
+        self.assertIn("platform", tz["scope"]["exclude"])
+        self.assertIn("text", tz["scope"]["exclude"])
+        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ", result["text"])
+        self.assertIn("СТРЕЛОЧНЫЕ ПЕРЕВОДЫ (10)", result["text"])
+        self.assertIn("СВЕТОФОРЫ (10)", result["text"])
+        self.assertIn("МАРШРУТЫ (19)", result["text"])
+        self.assertTrue(result["filename"].endswith(".json"))
+        self.assertEqual(tz["warnings"], [])
+        self.assertTrue(tz["equipment"]["tracks"])
+        self.assertTrue(tz["routes"][0]["switches"])
+
+    def test_empty_or_partial_scheme(self):
+        blank = simuledu_tz.build_tz(model.blank_scheme())
+        self.assertEqual(blank["counts"]["tracks"], 0)
+        self.assertEqual(blank["counts"]["switches"], 0)
+        self.assertTrue(blank["warnings"])
+        text = simuledu_tz.to_text(blank)
+        self.assertIn("ПРЕДУПРЕЖДЕНИЯ", text)
+
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("track", 0, 0, label="1", len=20),
+            model.make_element("switch", 5, 0, number="1"),
+            model.make_element("signal", 8, 1, label="Н", purpose="входной",
+                               aspect="green", lunar=True),
+            model.make_element("platform", 0, 0, label="Платформа"),
+            model.make_element("text", 0, 0, text="подпись"),
+        ]
+        tz = simuledu_tz.build_tz(scheme)
+        self.assertEqual(tz["counts"]["tracks"], 1)
+        self.assertEqual(tz["counts"]["switches"], 1)
+        self.assertEqual(tz["counts"]["signals"], 1)
+        self.assertEqual(tz["counts"]["routes"], 0)
+        self.assertEqual(len(tz["scope"]["include"]), 7)
+        self.assertNotIn("platform", tz["scope"]["include"])
+        signal = tz["equipment"]["signals"][0]
+        self.assertEqual(signal["label"], "Н")
+        self.assertTrue(signal["lunar"])
+
+    def test_only_equipment_in_scope(self):
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("track", 0, 0, label="I"),
+            model.make_element("switch", 0, 0, number="1"),
+            model.make_element("signal", 0, 0, label="Н"),
+            model.make_element("platform", 0, 0),
+            model.make_element("boundary", 0, 0),
+            model.make_element("arrow", 0, 0),
+            model.make_element("text", 0, 0),
+        ]
+        tz = simuledu_tz.build_tz(scheme)
+        self.assertEqual(tz["counts"]["tracks"], 1)
+        self.assertEqual(tz["counts"]["switches"], 1)
+        self.assertEqual(tz["counts"]["signals"], 1)
+        self.assertEqual(tz["counts"]["routes"], 0)
+        self.assertEqual(tz["metadata"]["unknownTypes"], {})
+
+
+class SimulEduTzApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        cls.client = app_module.app.test_client()
+
+    def test_post_tz_endpoint(self):
+        response = self.client.post("/api/simuledu-tz",
+                                    json={"scheme": demo_scheme()})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertIn("tz", data)
+        self.assertEqual(data["tz"]["counts"]["switches"], 10)
+        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ", data["text"])
+
+        text_response = self.client.post("/api/simuledu-tz",
+                                         json={"scheme": demo_scheme(),
+                                               "format": "text"})
+        self.assertEqual(text_response.status_code, 200)
+        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ",
+                      text_response.data.decode("utf-8"))
+
+    def test_scheme_tz_endpoint(self):
+        record = self.client.get("/api/schemes").get_json()["schemes"][0]
+        scheme_id = record["id"]
+        response = self.client.get(f"/api/schemes/{scheme_id}/simuledu-tz")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["tz"]["counts"]["tracks"],
+                         len(response.get_json()["tz"]["equipment"]["tracks"]))
+
+        download = self.client.get(
+            f"/api/schemes/{scheme_id}/simuledu-tz?download=1")
+        self.assertEqual(download.status_code, 200)
+        disposition = download.headers["Content-Disposition"]
+        self.assertIn("attachment", disposition)
+        self.assertTrue(disposition.isascii())
+        json.loads(download.data.decode("utf-8"))
+
+        text = self.client.get(
+            f"/api/schemes/{scheme_id}/simuledu-tz?format=text")
+        self.assertEqual(text.status_code, 200)
+        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ", text.data.decode("utf-8"))
+
+    def test_editor_has_simuledu_viewer(self):
+        record = self.client.get("/api/schemes").get_json()["schemes"][0]
+        body = self.client.get(f"/editor/{record['id']}").data.decode("utf-8")
+        for needle in (
+            'id="simuledu-dialog"',
+            'id="simuledu-code"',
+            'id="simuledu-copy"',
+            'id="simuledu-download"',
+            'id="simuledu-download-text"',
+            'data-act="view-simuledu-tz"',
+            'data-act="export-simuledu-tz"',
+        ):
+            self.assertIn(needle, body)
+
+        script_response = self.client.get("/static/js/editor.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("openSimuleduDialog", script)
+        self.assertIn("/api/simuledu-tz", script)
 
 
 if __name__ == "__main__":
