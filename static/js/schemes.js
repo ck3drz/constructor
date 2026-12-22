@@ -37,10 +37,23 @@
     }
   }
 
+  async function createTestStation() {
+    try {
+      const record = await api('/api/schemes/test', { method: 'POST' });
+      window.location.href = '/editor/' + record.id;
+    } catch (error) {
+      toast('Не удалось создать тестовую станцию: ' + error.message);
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     const buttons = document.querySelectorAll('#btn-new, #btn-new-2');
     Array.prototype.forEach.call(buttons, function (button) {
       button.addEventListener('click', createScheme);
+    });
+    const testButtons = document.querySelectorAll('#btn-test-station, #btn-test-station-2');
+    Array.prototype.forEach.call(testButtons, function (button) {
+      button.addEventListener('click', createTestStation);
     });
 
     document.querySelectorAll('.scheme-card').forEach(function (card) {

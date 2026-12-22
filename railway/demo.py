@@ -124,3 +124,58 @@ def demo_scheme():
 
     scheme["routes"], _ = build_routes(scheme, keep_manual=False)
     return scheme
+
+
+def mini_test_station():
+    """Маленькая станция для теста функционала: 3 пути, 3 стрелки, 3 светофора."""
+    elements = [
+        # Три пути: главный I и станционные 2, 3
+        make_element("track", -4, 0, len=48, kind="main", label="I",
+                     labelPos="above"),
+        make_element("track", 12, 2, len=32, kind="station", label="2",
+                     labelPos="above"),
+        make_element("track", 18, 4, len=26, kind="station", label="3",
+                     labelPos="below"),
+        # Три стрелочных перевода: левая горловина (1, 2) и съезд справа (3)
+        make_element("switch", 6, 0, number="1", hand="right", branch="down",
+                     len=LEN, rise=RISE, mark="1/9", kind="ordinary",
+                     labelPos="above"),
+        make_element("switch", 12, 2, number="2", hand="right", branch="down",
+                     len=LEN, rise=RISE, mark="1/9", kind="ordinary",
+                     labelPos="above"),
+        make_element("switch", 38, 2, number="3", hand="left", branch="up",
+                     len=LEN, rise=RISE, mark="1/9", kind="ordinary",
+                     labelPos="above"),
+        # Три светофора: входной Н и выходные Ч1, Ч2
+        make_element("signal", -2, 0, label="Н", purpose="входной",
+                     kind="mast", face="right", aspect="green", side="up",
+                     labelSide="left"),
+        make_element("signal", 42, 0, label="Ч1", purpose="выходной",
+                     kind="mast", face="right", aspect="red", side="up",
+                     labelSide="right"),
+        make_element("signal", 42, 2, label="Ч2", purpose="выходной",
+                     kind="mast", face="right", aspect="red", side="up",
+                     labelSide="right"),
+        # Изолирующие стыки на концах путей
+        make_element("insulation", -4, 0),
+        make_element("insulation", 44, 0),
+        make_element("insulation", 44, 2),
+        make_element("insulation", 44, 4),
+    ]
+    scheme = normalize_scheme({
+        "meta": {
+            "title": "Мини-станция для теста (3 пути, 3 стрелки, 3 светофора)",
+            "station": "Мини-станция",
+            "code": "",
+            "scale": 5.0,
+            "author": "Тестовая схема",
+            "notes": "Три пути (I, 2, 3), три стрелочных перевода (1–3), "
+                     "три светофора (Н, Ч1, Ч2).",
+        },
+        "view": {"grid": True, "x": 0, "y": 0, "zoom": 1},
+        "elements": elements,
+        "routes": [],
+    })
+    from .routes import build_routes  # локальный импорт во избежание цикла
+    scheme["routes"], _ = build_routes(scheme, keep_manual=False)
+    return scheme

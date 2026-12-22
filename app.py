@@ -20,6 +20,7 @@ from flask import (Flask, Response, abort, jsonify, redirect, render_template,
 from railway import arduino_gen, catalog as catalog_mod
 from railway import db, model, render_svg, reports, routes, simuledu_tz
 from railway.model import blank_scheme, normalize_scheme
+from railway.demo import mini_test_station
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -114,6 +115,13 @@ def api_create_scheme():
     if scheme is None and payload:
         scheme = payload
     record = db.create_scheme(scheme if scheme else blank_scheme())
+    return jsonify(record), 201
+
+
+@app.post("/api/schemes/test")
+def api_create_test_station():
+    """Создаёт тестовую мини-станцию: 3 пути, 3 стрелки, 3 светофора."""
+    record = db.create_scheme(mini_test_station())
     return jsonify(record), 201
 
 

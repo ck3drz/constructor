@@ -24,7 +24,7 @@ sys.path.insert(0, _BASE)
 from railway import (arduino_gen, catalog, db, geometry, model, render_svg,  # noqa: E402
                      reports, simuledu_tz)
 from railway import routes as routes_mod  # noqa: E402
-from railway.demo import demo_scheme  # noqa: E402
+from railway.demo import demo_scheme, mini_test_station  # noqa: E402
 
 
 def setUpModule():
@@ -1157,6 +1157,83 @@ class ArduinoApiTest(unittest.TestCase):
             self.assertIn("SW_PIN_1", per_arrow.data.decode("utf-8"))
         finally:
             self.client.delete(f"/api/schemes/{scheme_id}")
+
+
+class MiniStationTest(unittest.TestCase):
+    """Тестовая мини-станция: 3 пути, 3 стрелочных перевода, 3 светофора."""
+
+    def test_structure(self):
+        scheme = mini_test_station()
+        elements = scheme["elements"]
+        tracks = [e for e in elements if e["type"] == "track"]
+        switches = [e for e in elements if e["type"] == "switch"]
+        signals = [e for e in elements if e["type"] == "signal"]
+        self.assertEqual(len(tracks), 3)
+        self.assertEqual(len(switches), 3)
+        self.assertEqual(len(signals), 3)
+        self.assertEqual({s["number"] for s in switches},
+                         {"1", "2", "3"})
+        self.assertEqual({s["label"] for s in signals},
+                         {"Н", "Ч1", "Ч2"})
+        self.assertEqual(len([e for e in elements
+                              if e["type"] == "insulation"]), 4)
+        self.assertGreaterEqual(len(scheme["routes"]), 5)
+        issues = reports.validate(scheme)
+        self.assertEqual(
+            [i for i in issues if i["level"] in ("error", "warning")], [])
+
+    def test_generators_on_mini_station(self):
+        scheme = mini_test_station()
+        arduino = arduino_gen.generate(scheme)
+        self.assertEqual(len(arduino["arrows"]), 3)
+        self.assertEqual(len(arduino["signals"]), 3)
+        self.assertEqual(len(arduino["pcfModules"]), 0)
+        self.assertIn("#define ARR_COUNT 3", arduino["code"])
+        self.assertIn("Svetofor svet1(false);", arduino["code"])
+        self.assertEqual(arduino["warnings"], [])
+
+        tz = simuledu_tz.generate(scheme)
+        counts = tz["counts"]
+        self.assertEqual(counts["servos"], 3)
+        self.assertEqual(counts["leds"], 9)
+        self.assertEqual(counts["tracks"], 3)
+        self.assertEqual(counts["routes"], 5)
+        self.assertEqual(counts["pcfModules"], 0)
+        self.assertEqual(tz["warnings"], [])
+        ids = {d["id"] for d in tz["tz"]["devices"]}
+        for expected in ("arduino_1", "servo_1", "led_1_0", "track_1"):
+            self.assertIn(expected, ids)
+
+    def test_api_create_mini_station(self):
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        client = app_module.app.test_client()
+        page = client.get("/schemes").data.decode("utf-8")
+        self.assertIn('id="btn-test-station"', page)
+        script_response = client.get("/static/js/schemes.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("/api/schemes/test", script)
+
+        created = client.post("/api/schemes/test")
+        self.assertEqual(created.status_code, 201)
+        record = created.get_json()
+        scheme_id = record["id"]
+        try:
+            self.assertEqual(record["scheme"]["meta"]["station"],
+                             "Мини-станция")
+            editor = client.get(f"/editor/{scheme_id}")
+            self.assertEqual(editor.status_code, 200)
+            ino = client.get(f"/api/schemes/{scheme_id}/arduino.ino")
+            self.assertEqual(ino.status_code, 200)
+            self.assertIn("ARR_COUNT 3", ino.data.decode("utf-8"))
+            tz = client.get(f"/api/schemes/{scheme_id}/simuledu-tz")
+            self.assertEqual(tz.status_code, 200)
+            data = tz.get_json()
+            self.assertEqual(data["tz"]["counts"]["servos"], 3)
+            self.assertEqual(data["tz"]["counts"]["leds"], 9)
+        finally:
+            client.delete(f"/api/schemes/{scheme_id}")
 
 
 class SimulEduTzTest(unittest.TestCase):
