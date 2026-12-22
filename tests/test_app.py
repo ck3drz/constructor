@@ -21,7 +21,8 @@ os.environ["SCHEME_DB"] = _TMP_DB
 
 sys.path.insert(0, _BASE)
 
-from railway import catalog, db, geometry, model, render_svg, reports  # noqa: E402
+from railway import (arduino_gen, catalog, db, geometry, model, render_svg,  # noqa: E402
+                     reports)
 from railway import routes as routes_mod  # noqa: E402
 from railway.demo import demo_scheme  # noqa: E402
 
@@ -898,6 +899,150 @@ class ApiTest(unittest.TestCase):
         printed = self.client.get(f"/print/{scheme_id}")
         self.assertEqual(printed.status_code, 200)
         self.assertIn(b"<svg", printed.data)
+
+
+class ArduinoGenTest(unittest.TestCase):
+    """Генератор Arduino-скетча станции по схеме (stationLib/stationProgrammer)."""
+
+    def test_demo_sketch(self):
+        scheme = demo_scheme()
+        result = arduino_gen.generate(scheme)
+        code = result["code"]
+        self.assertEqual(len(result["arrows"]), 10)
+        self.assertEqual(result["warnings"], [])
+        self.assertIn('#include "stationLib.h"', code)
+        self.assertIn("#include <EEPROM.h>", code)
+        self.assertIn("#define ARR_COUNT 10", code)
+        self.assertIn('#define ST_MSG "DEBUG"', code)
+        self.assertIn("#define SW_PIN 5", code)
+        self.assertIn("arrowInf arrs[ARR_COUNT]", code)
+        self.assertIn("void processArrows()", code)
+        self.assertIn("void connectionToProgrammer()", code)
+        self.assertIn("void updateArrowAngles(int index)", code)
+        self.assertEqual(code.count(".stop();"), 10)
+        self.assertEqual(code.count(".begin();"), 10)
+        # адреса EEPROM: по 4 байта на стрелку (strPos, trnPos, curPos)
+        for index in range(10):
+            self.assertIn(
+                "arrow ws%d(arrs[%d].pin, %d, %d, %d);" % (
+                    index + 1, index, index * 4 + 1, index * 4 + 2,
+                    index * 4 + 3), code)
+        # пины сервоприводов уникальны
+        pins = [arrow["servoPin"] for arrow in result["arrows"]]
+        self.assertEqual(len(pins), len(set(pins)))
+        self.assertNotIn(5, pins)
+
+    def test_switch_numbers_and_custom_pins(self):
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("switch", 0, 0, number="2"),
+            model.make_element("switch", 5, 0, number="1"),
+            model.make_element("switch", 9, 0, number="10"),
+        ]
+        result = arduino_gen.generate(scheme)
+        code = result["code"]
+        self.assertEqual([a["number"] for a in result["arrows"]],
+                         ["1", "2", "10"])
+        self.assertIn("#define ARR_COUNT 3", code)
+        self.assertIn("arrowInf arrs[ARR_COUNT]", code)
+
+        scheme["elements"] = [
+            model.make_element("switch", 0, 0, number="1",
+                               servoPin=14, swPin=15,
+                               strAngle=10, trnAngle=170),
+            model.make_element("switch", 5, 0, number="2",
+                               servoPin=16, swPin=17),
+        ]
+        custom = arduino_gen.generate(scheme, sw_mode="per-arrow")
+        arrows = custom["arrows"]
+        self.assertEqual(arrows[0]["servoPin"], 14)
+        self.assertEqual(arrows[0]["strAngle"], 10)
+        self.assertEqual(arrows[0]["trnAngle"], 170)
+        self.assertIn("#define WS1_SR_PIN 14", custom["code"])
+        self.assertIn("#define WS2_SR_PIN 16", custom["code"])
+        self.assertIn("#define SW_PIN_1 15", custom["code"])
+        self.assertIn("#define SW_PIN_2 17", custom["code"])
+        self.assertIn("digitalRead(SW_PIN_1)", custom["code"])
+        self.assertIn("digitalRead(SW_PIN_2)", custom["code"])
+
+    def test_pin_conflicts_and_errors(self):
+        blank = model.blank_scheme()
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(blank)
+
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("switch", 0, 0, number="1", servoPin=5),
+            model.make_element("switch", 5, 0, number="2", servoPin=5),
+        ]
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(scheme)
+
+        reserved = model.blank_scheme()
+        reserved["elements"] = [
+            model.make_element("switch", 0, 0, number="1", servoPin=13),
+        ]
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(reserved)
+
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(scheme, sw_mode="unknown")
+
+    def test_generation_is_deterministic(self):
+        scheme = demo_scheme()
+        self.assertEqual(arduino_gen.build_sketch(scheme),
+                         arduino_gen.build_sketch(scheme))
+
+
+class ArduinoApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        cls.client = app_module.app.test_client()
+
+    def test_post_arduino_endpoint(self):
+        response = self.client.post("/api/arduino",
+                                    json={"scheme": demo_scheme()})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertIn("#define ARR_COUNT 10", data["code"])
+        self.assertEqual(len(data["arrows"]), 10)
+        self.assertEqual(data["swMode"], "toggle")
+
+        empty = self.client.post("/api/arduino",
+                                 json={"scheme": model.blank_scheme()})
+        self.assertEqual(empty.status_code, 422)
+        self.assertIn("error", empty.get_json())
+
+    def test_export_arduino_endpoint(self):
+        created = self.client.post("/api/schemes", json={
+            "scheme": {"meta": {"title": "Станция Ардуино"},
+                       "elements": [
+                           model.make_element("switch", 0, 0, number="1"),
+                           model.make_element("switch", 5, 0, number="2"),
+                       ]},
+        })
+        scheme_id = created.get_json()["id"]
+        try:
+            response = self.client.get(
+                f"/api/schemes/{scheme_id}/arduino.ino?download=1")
+            self.assertEqual(response.status_code, 200)
+            disposition = response.headers["Content-Disposition"]
+            self.assertIn("attachment", disposition)
+            self.assertTrue(disposition.isascii())
+            self.assertIn("ARR_COUNT 2", response.data.decode("utf-8"))
+
+            inline = self.client.get(f"/api/schemes/{scheme_id}/arduino.ino")
+            self.assertEqual(inline.status_code, 200)
+            self.assertIn("arrow ws1", inline.data.decode("utf-8"))
+
+            per_arrow = self.client.get(
+                f"/api/schemes/{scheme_id}/arduino.ino?sw_mode=per-arrow")
+            self.assertEqual(per_arrow.status_code, 200)
+            self.assertIn("SW_PIN_1", per_arrow.data.decode("utf-8"))
+        finally:
+            self.client.delete(f"/api/schemes/{scheme_id}")
 
 
 if __name__ == "__main__":

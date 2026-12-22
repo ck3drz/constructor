@@ -2087,6 +2087,20 @@
     return title.replace(/[^\wа-яА-ЯёЁ \-()]/g, '_').slice(0, 60).trim() || 'shema';
   }
 
+  async function exportArduino() {
+    try {
+      const data = await api('/api/arduino', {
+        method: 'POST',
+        body: JSON.stringify({ scheme: state.scheme }),
+      });
+      download(new Blob([data.code], { type: 'text/plain;charset=utf-8' }),
+        fileStem() + '.ino');
+      toast('Arduino-скетч сохранён (стрелок: ' + data.arrows.length + ')');
+    } catch (error) {
+      toast('Ошибка генерации скетча: ' + error.message);
+    }
+  }
+
   function exportPng(scale) {
     const text = standaloneSvg({ frame: true });
     const blob = new Blob([text], { type: 'image/svg+xml;charset=utf-8' });
@@ -2156,6 +2170,9 @@
         ensureSaved().then(function () {
           window.location.href = '/api/schemes/' + state.schemeId + '/export.json';
         });
+        break;
+      case 'export-arduino':
+        exportArduino();
         break;
       case 'export-all':
         window.location.href = '/api/export/all';
