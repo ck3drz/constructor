@@ -198,7 +198,9 @@ Python и JavaScript не дублируют описание элементов
 | `GET` | `/api/schemes/<id>/export.svg` | SVG (`?frame=1&grid=1&download=1`) |
 | `GET` | `/api/schemes/<id>/export.json` | JSON схемы |
 | `GET` | `/api/schemes/<id>/arduino.ino` | Arduino-скетч станции (`?download=1`, `?sw_mode=per-arrow`, `?signal_mode=auto\|arduino\|pcf\|off`) |
+| `GET` | `/api/schemes/<id>/arduino.zip` | ZIP-комплект: скетч + библиотеки Arduino |
 | `POST` | `/api/arduino` | Arduino-скетч по схеме из запроса (без сохранения) |
+| `POST` | `/api/arduino.zip` | ZIP-комплект: скетч + библиотеки (по схеме из запроса) |
 | `GET` | `/api/schemes/<id>/simuledu-tz` | ТЗ оборудования для SimulEDU (`?download=1`, `?format=text`) |
 | `POST` | `/api/simuledu-tz` | ТЗ оборудования по схеме из запроса (без сохранения) |
 | `GET` | `/api/export/all` | резервная выгрузка всех схем |
@@ -266,6 +268,14 @@ Arduino-скетчем.
 Тот же результат доступен через `GET /api/schemes/<id>/arduino.ino?download=1`
 и `POST /api/arduino` с JSON `{"scheme": {...}}` (в ответе `code`, `arrows`,
 `warnings`).
+
+Кнопка **«Скачать .zip с библиотеками»** в окне Arduino (и пункт меню
+**«Скачать Arduino-проект (ZIP с библиотеками)»**) собирает готовый архив:
+`station/station.ino` (скетч станции), `station/stationLib.h/.cpp`, а также
+`libraries/` с `stationLib`, `LayoutSigns`, `Adafruit_PCF8574` и
+`Adafruit_BusIO` и `README.txt` с инструкцией по установке. Исходники
+библиотек хранятся в `railway/arduino_libs/`. API:
+`GET /api/schemes/<id>/arduino.zip` и `POST /api/arduino.zip`.
 
 Генерируемый файл повторяет формат `ArduinoStationBase.ino` из проекта
 `stationProgrammer`: `ARR_COUNT`, таблица `arrs[]` (`pin`, `strPos`, `trnPos`,

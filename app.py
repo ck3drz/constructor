@@ -17,7 +17,7 @@ import os
 from flask import (Flask, Response, abort, jsonify, redirect, render_template,
                    request, url_for)
 
-from railway import arduino_gen, catalog as catalog_mod
+from railway import arduino_bundle, arduino_gen, catalog as catalog_mod
 from railway import db, model, render_svg, reports, routes, simuledu_tz
 from railway.model import blank_scheme, normalize_scheme
 from railway.demo import mini_test_station
@@ -329,6 +329,47 @@ def api_export_arduino(scheme_id):
             headers={"Content-Disposition": _attachment(title, "ino")},
         )
     return Response(code, mimetype="text/plain; charset=utf-8")
+
+
+@app.get("/api/schemes/<scheme_id>/arduino.zip")
+def api_export_arduino_zip(scheme_id):
+    """ZIP-комплект: скетч станции + библиотеки Arduino по сохранённой схеме."""
+    record = _current_scheme(scheme_id)
+    sw_mode = request.args.get("sw_mode", "toggle")
+    signal_mode = request.args.get("signal_mode", "auto")
+    try:
+        bundle = arduino_bundle.build_bundle(
+            record["scheme"], sw_mode=sw_mode, signal_mode=signal_mode)
+    except (arduino_gen.ArduinoGenError, FileNotFoundError) as error:
+        return jsonify({"error": str(error)}), 422
+    title = record["scheme"]["meta"].get("title") or "station"
+    return Response(
+        bundle["bytes"],
+        mimetype="application/zip",
+        headers={"Content-Disposition": _attachment(title + "-arduino", "zip")},
+    )
+
+
+@app.post("/api/arduino.zip")
+def api_arduino_zip_payload():
+    """ZIP-комплект: скетч станции + библиотеки по схеме из редактора."""
+    payload = request.get_json(silent=True) or {}
+    scheme = normalize_scheme(payload.get("scheme") or payload)
+    sw_mode = payload.get("sw_mode") or request.args.get("sw_mode", "toggle")
+    sw_pin = payload.get("sw_pin") or request.args.get("sw_pin")
+    signal_mode = (payload.get("signal_mode")
+                   or request.args.get("signal_mode", "auto"))
+    try:
+        bundle = arduino_bundle.build_bundle(
+            scheme, sw_mode=sw_mode, sw_pin=sw_pin, signal_mode=signal_mode)
+    except (arduino_gen.ArduinoGenError, FileNotFoundError) as error:
+        return jsonify({"error": str(error)}), 422
+    title = scheme["meta"].get("title") or "station"
+    return Response(
+        bundle["bytes"],
+        mimetype="application/zip",
+        headers={"Content-Disposition": _attachment(title + "-arduino", "zip")},
+    )
 
 
 @app.post("/api/arduino")

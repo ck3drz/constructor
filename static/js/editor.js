@@ -2200,6 +2200,31 @@
     toast('Arduino-скетч сохранён');
   }
 
+  async function downloadArduinoZip() {
+    try {
+      const response = await fetch('/api/arduino.zip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scheme: state.scheme,
+          sw_mode: arduinoState.swMode,
+          signal_mode: arduinoState.signalMode,
+        }),
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        throw new Error((data && data.error) || ('Ошибка ' + response.status));
+      }
+      const blob = await response.blob();
+      download(blob, fileStem() + '-arduino.zip');
+      toast('Arduino-проект с библиотеками сохранён (ZIP)');
+    } catch (error) {
+      toast('Ошибка сборки ZIP: ' + error.message);
+    }
+  }
+
   async function exportArduino() {
     if (!arduinoState.code) return openArduinoDialog();
     downloadArduinoCode();
@@ -2393,6 +2418,9 @@
       case 'export-arduino':
         exportArduino();
         break;
+      case 'export-arduino-zip':
+        downloadArduinoZip();
+        break;
       case 'view-arduino':
         openArduinoDialog();
         break;
@@ -2574,6 +2602,8 @@
       if (copy) copy.addEventListener('click', copyArduinoCode);
       const downloadBtn = $('#arduino-download');
       if (downloadBtn) downloadBtn.addEventListener('click', downloadArduinoCode);
+      const downloadZipBtn = $('#arduino-download-zip');
+      if (downloadZipBtn) downloadZipBtn.addEventListener('click', downloadArduinoZip);
       const mode = $('#arduino-mode');
       if (mode) mode.addEventListener('change', function () {
         arduinoState.swMode = this.value === 'per-arrow' ? 'per-arrow' : 'toggle';

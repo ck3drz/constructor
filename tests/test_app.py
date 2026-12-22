@@ -21,8 +21,8 @@ os.environ["SCHEME_DB"] = _TMP_DB
 
 sys.path.insert(0, _BASE)
 
-from railway import (arduino_gen, catalog, db, geometry, model, render_svg,  # noqa: E402
-                     reports, simuledu_tz)
+from railway import (arduino_bundle, arduino_gen, catalog, db, geometry,  # noqa: E402
+                     model, render_svg, reports, simuledu_tz)
 from railway import routes as routes_mod  # noqa: E402
 from railway.demo import demo_scheme, mini_test_station  # noqa: E402
 
@@ -1426,6 +1426,72 @@ class SimulEduTzApiTest(unittest.TestCase):
         script_response.close()
         self.assertIn("openSimuleduDialog", script)
         self.assertIn("/api/simuledu-tz", script)
+
+
+class ArduinoBundleTest(unittest.TestCase):
+    """ZIP-комплект: скетч станции + библиотеки Arduino."""
+
+    def test_bundle_contains_sketch_and_libraries(self):
+        import io
+        import zipfile
+        bundle = arduino_bundle.build_bundle(mini_test_station())
+        with zipfile.ZipFile(io.BytesIO(bundle["bytes"])) as archive:
+            names = set(archive.namelist())
+            root = bundle["root"]
+            for expected in (
+                root + "/README.txt",
+                root + "/station/station.ino",
+                root + "/station/stationLib.h",
+                root + "/station/stationLib.cpp",
+                root + "/libraries/stationLib/stationLib.h",
+                root + "/libraries/LayoutSigns/LayoutSigns.h",
+                root + "/libraries/LayoutSigns/LayoutSigns.cpp",
+                root + "/libraries/Adafruit_PCF8574/Adafruit_PCF8574.h",
+                root + "/libraries/Adafruit_PCF8574/Adafruit_PCF8574.cpp",
+                root + "/libraries/Adafruit_BusIO/Adafruit_I2CDevice.h",
+                root + "/libraries/Adafruit_BusIO/Adafruit_BusIO_Register.h",
+            ):
+                self.assertIn(expected, names)
+            sketch = archive.read(root + "/station/station.ino").decode("utf-8")
+            self.assertIn("ARR_COUNT 3", sketch)
+            self.assertIn('#include "stationLib.h"', sketch)
+            readme = archive.read(root + "/README.txt").decode("utf-8")
+            self.assertIn("libraries", readme)
+            self.assertIn("stationLib", readme)
+
+    def test_zip_endpoints_and_ui(self):
+        import io
+        import zipfile
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        client = app_module.app.test_client()
+
+        posted = client.post("/api/arduino.zip",
+                             json={"scheme": mini_test_station()})
+        self.assertEqual(posted.status_code, 200)
+        self.assertIn("application/zip", posted.headers["Content-Type"])
+        self.assertIn("attachment", posted.headers["Content-Disposition"])
+        with zipfile.ZipFile(io.BytesIO(posted.data)) as archive:
+            names = archive.namelist()
+            self.assertTrue(any(n.endswith("/station/station.ino")
+                                for n in names))
+            self.assertTrue(any("/libraries/LayoutSigns/LayoutSigns.h" in n
+                                for n in names))
+
+        record = client.get("/api/schemes").get_json()["schemes"][0]
+        fetched = client.get(f"/api/schemes/{record['id']}/arduino.zip")
+        self.assertEqual(fetched.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(fetched.data)) as archive:
+            self.assertTrue(any(n.endswith(".ino") for n in archive.namelist()))
+
+        body = client.get(f"/editor/{record['id']}").data.decode("utf-8")
+        self.assertIn('data-act="export-arduino-zip"', body)
+        self.assertIn('id="arduino-download-zip"', body)
+        script_response = client.get("/static/js/editor.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("downloadArduinoZip", script)
+        self.assertIn("/api/arduino.zip", script)
 
 
 if __name__ == "__main__":
