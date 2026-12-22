@@ -1160,40 +1160,76 @@ class ArduinoApiTest(unittest.TestCase):
 
 
 class SimulEduTzTest(unittest.TestCase):
-    """Генератор ТЗ оборудования для агента SimulEDU."""
+    """Генератор ТЗ примитивных устройств для агента SimulEDU."""
 
-    def test_demo_tz(self):
+    def test_demo_tz_primitives(self):
         result = simuledu_tz.generate(demo_scheme())
         tz = result["tz"]
         counts = tz["counts"]
+        self.assertEqual(tz["kind"], "simuledu_primitive_devices_tz")
+        self.assertEqual(counts["devices"], 59)
+        self.assertEqual(counts["servos"], 10)
+        self.assertEqual(counts["leds"], 30)
+        self.assertEqual(counts["toggles"], 1)
+        self.assertEqual(counts["pcfModules"], 4)
         self.assertEqual(counts["tracks"], 5)
-        self.assertEqual(counts["switches"], 10)
-        self.assertEqual(counts["signals"], 10)
-        self.assertEqual(counts["insulation"], 4)
-        self.assertEqual(counts["limitposts"], 3)
-        self.assertEqual(counts["bumpers"], 1)
         self.assertEqual(counts["routes"], 19)
         self.assertEqual(tz["station"]["station"], "Кузнецово")
-        self.assertEqual(tz["scope"]["minimal"], True)
-        self.assertIn("track", tz["scope"]["include"])
-        self.assertIn("platform", tz["scope"]["exclude"])
-        self.assertIn("text", tz["scope"]["exclude"])
-        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ", result["text"])
-        self.assertIn("СТРЕЛОЧНЫЕ ПЕРЕВОДЫ (10)", result["text"])
-        self.assertIn("СВЕТОФОРЫ (10)", result["text"])
-        self.assertIn("МАРШРУТЫ (19)", result["text"])
-        self.assertTrue(result["filename"].endswith(".json"))
+        self.assertNotIn("equipment", tz)
+
+        prim = tz["primitives"]
+        self.assertEqual(len(prim["servos"]), 10)
+        servo = prim["servos"][0]
+        self.assertEqual(servo["id"], "servo_1")
+        self.assertEqual(servo["type"], "servo")
+        self.assertEqual(servo["pin"], 9)
+        self.assertEqual(servo["straightAngle"], 50)
+        self.assertEqual(servo["turningAngle"], 150)
+        self.assertEqual(servo["controller"], "arduino_1")
+        self.assertEqual(prim["toggles"][0]["pin"], 5)
+        self.assertEqual(len(prim["toggles"][0]["controls"]), 10)
+        self.assertEqual([m["address"] for m in prim["pcfModules"]],
+                         ["0x20", "0x21", "0x22", "0x23"])
+
+        self.assertEqual(len(prim["leds"]), 30)
+        led = prim["leds"][0]
+        self.assertEqual(led["type"], "led")
+        self.assertEqual(led["controller"], "pcf0")
+        self.assertEqual(led["pcfPin"], 0)
+        self.assertTrue(led["activeLow"])
+        self.assertIn(led["initialState"], ("on", "off"))
+
+        ids = [d["id"] for d in tz["devices"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        for expected in ("arduino_1", "servo_1", "led_1_0", "pcf0",
+                         "track_1", "insulation_1", "bumper_1"):
+            self.assertIn(expected, ids)
+        idset = set(ids)
+        for route in tz["routes"]:
+            for action in route["actions"]:
+                self.assertIn(action["device"], idset)
+        self.assertTrue(tz["routes"][0]["actions"])
+
+        text = result["text"]
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", text)
+        self.assertIn("СЕРВОПРИВОДЫ СТРЕЛОК (10)", text)
+        self.assertIn("СВЕТОДИОДЫ СВЕТОФОРОВ (30)", text)
+        self.assertIn("ПЕРЕКЛЮЧАТЕЛИ / ВХОДЫ УПРАВЛЕНИЯ", text)
+        self.assertIn("МАРШРУТЫ И ДЕЙСТВИЯ НА ПРИМИТИВНЫХ УСТРОЙСТВАХ (19)",
+                      text)
         self.assertEqual(tz["warnings"], [])
-        self.assertTrue(tz["equipment"]["tracks"])
-        self.assertTrue(tz["routes"][0]["switches"])
+        self.assertTrue(result["filename"].endswith(".json"))
+        self.assertIn("platform", tz["excluded"])
+        self.assertIn("text", tz["excluded"])
 
     def test_empty_or_partial_scheme(self):
         blank = simuledu_tz.build_tz(model.blank_scheme())
+        self.assertEqual(blank["counts"]["servos"], 0)
+        self.assertEqual(blank["counts"]["leds"], 0)
         self.assertEqual(blank["counts"]["tracks"], 0)
-        self.assertEqual(blank["counts"]["switches"], 0)
+        self.assertEqual(blank["counts"]["devices"], 1)  # только контроллер
         self.assertTrue(blank["warnings"])
-        text = simuledu_tz.to_text(blank)
-        self.assertIn("ПРЕДУПРЕЖДЕНИЯ", text)
+        self.assertIn("ПРЕДУПРЕЖДЕНИЯ", simuledu_tz.to_text(blank))
 
         scheme = model.blank_scheme()
         scheme["elements"] = [
@@ -1206,16 +1242,21 @@ class SimulEduTzTest(unittest.TestCase):
         ]
         tz = simuledu_tz.build_tz(scheme)
         self.assertEqual(tz["counts"]["tracks"], 1)
-        self.assertEqual(tz["counts"]["switches"], 1)
-        self.assertEqual(tz["counts"]["signals"], 1)
+        self.assertEqual(tz["counts"]["servos"], 1)
+        self.assertEqual(tz["counts"]["toggles"], 1)
+        self.assertEqual(tz["counts"]["leds"], 4)
+        self.assertEqual(tz["counts"]["pcfModules"], 0)
         self.assertEqual(tz["counts"]["routes"], 0)
-        self.assertEqual(len(tz["scope"]["include"]), 7)
-        self.assertNotIn("platform", tz["scope"]["include"])
-        signal = tz["equipment"]["signals"][0]
+        self.assertEqual(tz["excluded"]["platform"], 1)
+        self.assertEqual(tz["excluded"]["text"], 1)
+        signal = tz["primitives"]["signalGroups"][0]
         self.assertEqual(signal["label"], "Н")
-        self.assertTrue(signal["lunar"])
+        self.assertEqual(signal["lampCount"], 4)
+        led = tz["primitives"]["leds"][0]
+        self.assertEqual(led["controller"], "arduino_1")
+        self.assertIn("arduinoPin", led)
 
-    def test_only_equipment_in_scope(self):
+    def test_only_primitive_equipment_in_scope(self):
         scheme = model.blank_scheme()
         scheme["elements"] = [
             model.make_element("track", 0, 0, label="I"),
@@ -1228,10 +1269,16 @@ class SimulEduTzTest(unittest.TestCase):
         ]
         tz = simuledu_tz.build_tz(scheme)
         self.assertEqual(tz["counts"]["tracks"], 1)
-        self.assertEqual(tz["counts"]["switches"], 1)
-        self.assertEqual(tz["counts"]["signals"], 1)
-        self.assertEqual(tz["counts"]["routes"], 0)
-        self.assertEqual(tz["metadata"]["unknownTypes"], {})
+        self.assertEqual(tz["counts"]["servos"], 1)
+        self.assertEqual(tz["counts"]["leds"], 3)
+        types = {d["type"] for d in tz["devices"]}
+        self.assertTrue(types <= set(simuledu_tz.PRIMITIVE_TYPES))
+        self.assertNotIn("platform", types)
+        self.assertNotIn("boundary", types)
+        self.assertNotIn("arrow", types)
+        self.assertNotIn("text", types)
+        self.assertNotIn("platform", tz["scope"]["include"])
+        self.assertIn("platform", tz["scope"]["exclude"])
 
 
 class SimulEduTzApiTest(unittest.TestCase):
@@ -1247,14 +1294,15 @@ class SimulEduTzApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
         self.assertIn("tz", data)
-        self.assertEqual(data["tz"]["counts"]["switches"], 10)
-        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ", data["text"])
+        self.assertEqual(data["tz"]["counts"]["servos"], 10)
+        self.assertEqual(data["tz"]["counts"]["leds"], 30)
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", data["text"])
 
         text_response = self.client.post("/api/simuledu-tz",
                                          json={"scheme": demo_scheme(),
                                                "format": "text"})
         self.assertEqual(text_response.status_code, 200)
-        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ",
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА",
                       text_response.data.decode("utf-8"))
 
     def test_scheme_tz_endpoint(self):
@@ -1262,8 +1310,11 @@ class SimulEduTzApiTest(unittest.TestCase):
         scheme_id = record["id"]
         response = self.client.get(f"/api/schemes/{scheme_id}/simuledu-tz")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["tz"]["counts"]["tracks"],
-                         len(response.get_json()["tz"]["equipment"]["tracks"]))
+        data = response.get_json()
+        self.assertEqual(data["tz"]["counts"]["tracks"],
+                         len(data["tz"]["primitives"]["tracks"]))
+        self.assertEqual(data["tz"]["counts"]["servos"],
+                         len(data["tz"]["primitives"]["servos"]))
 
         download = self.client.get(
             f"/api/schemes/{scheme_id}/simuledu-tz?download=1")
@@ -1271,12 +1322,13 @@ class SimulEduTzApiTest(unittest.TestCase):
         disposition = download.headers["Content-Disposition"]
         self.assertIn("attachment", disposition)
         self.assertTrue(disposition.isascii())
-        json.loads(download.data.decode("utf-8"))
+        payload = json.loads(download.data.decode("utf-8"))
+        self.assertIn("primitives", payload)
 
         text = self.client.get(
             f"/api/schemes/{scheme_id}/simuledu-tz?format=text")
         self.assertEqual(text.status_code, 200)
-        self.assertIn("ТЕХНИЧЕСКОЕ ЗАДАНИЕ", text.data.decode("utf-8"))
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", text.data.decode("utf-8"))
 
     def test_editor_has_simuledu_viewer(self):
         record = self.client.get("/api/schemes").get_json()["schemes"][0]

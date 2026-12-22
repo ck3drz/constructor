@@ -364,7 +364,8 @@ def collect_switches(scheme):
     return sorted(switches, key=switch_number_key)
 
 
-def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
+def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
+                 allow_empty=False):
     """План генерации: стрелки, светофоры (LayoutSigns), пины и EEPROM.
 
     ``sw_mode``:
@@ -373,13 +374,14 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
       * ``"per-arrow"`` — у каждой стрелки свой переключатель (``swPin`` в
         свойствах стрелки или свободный пин из пула).
     ``signal_mode``: ``auto`` / ``arduino`` / ``pcf`` / ``off``.
+    ``allow_empty`` разрешает план без стрелок (для ТЗ SimulEDU).
     """
     if sw_mode not in ("toggle", "per-arrow"):
         raise ArduinoGenError("Неизвестный режим переключателей: %s" % sw_mode)
 
     scheme = normalize_scheme(scheme)
     switches = collect_switches(scheme)
-    if not switches:
+    if not switches and not allow_empty:
         raise ArduinoGenError(
             "В схеме нет стрелок — Arduino-скетч станции генерировать не из чего")
     if len(switches) > MAX_ARROWS:

@@ -342,9 +342,13 @@ def api_arduino_payload():
 
 @app.get("/api/schemes/<scheme_id>/simuledu-tz")
 def api_simuledu_tz(scheme_id):
-    """ТЗ оборудования для агента SimulEDU по сохранённой схеме."""
+    """ТЗ примитивных устройств для агента SimulEDU по схеме."""
     record = _current_scheme(scheme_id)
-    result = simuledu_tz.generate(record["scheme"])
+    sw_mode = request.args.get("sw_mode", "toggle")
+    try:
+        result = simuledu_tz.generate(record["scheme"], sw_mode=sw_mode)
+    except simuledu_tz.SimulEduTzError as error:
+        return jsonify({"error": str(error)}), 422
     title = record["scheme"]["meta"].get("title") or "station"
     if request.args.get("download") in ("1", "true", "yes"):
         return Response(
@@ -360,10 +364,14 @@ def api_simuledu_tz(scheme_id):
 
 @app.post("/api/simuledu-tz")
 def api_simuledu_tz_payload():
-    """ТЗ оборудования по схеме из редактора (без сохранения)."""
+    """ТЗ примитивных устройств по схеме из редактора (без сохранения)."""
     payload = request.get_json(silent=True) or {}
     scheme = normalize_scheme(payload.get("scheme") or payload)
-    result = simuledu_tz.generate(scheme)
+    sw_mode = payload.get("sw_mode") or request.args.get("sw_mode", "toggle")
+    try:
+        result = simuledu_tz.generate(scheme, sw_mode=sw_mode)
+    except simuledu_tz.SimulEduTzError as error:
+        return jsonify({"error": str(error)}), 422
     if payload.get("format") == "text":
         return Response(result["text"], mimetype="text/plain; charset=utf-8")
     return jsonify(result)

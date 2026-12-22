@@ -2262,10 +2262,11 @@
     if (codeNode) codeNode.textContent = simuleduState.text;
     const counts = data.counts || {};
     if (metaNode) {
-      metaNode.textContent = 'пути: ' + (counts.tracks || 0)
-        + ' · стрелки: ' + (counts.switches || 0)
-        + ' · светофоры: ' + (counts.signals || 0)
-        + ' · изостыки: ' + (counts.insulation || 0)
+      metaNode.textContent = 'устройств: ' + (counts.devices || 0)
+        + ' · сервоприводы: ' + (counts.servos || 0)
+        + ' · светодиоды: ' + (counts.leds || 0)
+        + ' · PCF8574: ' + (counts.pcfModules || 0)
+        + ' · переключатели: ' + (counts.toggles || 0)
         + ' · маршруты: ' + (counts.routes || 0);
     }
     if (warningsNode) {
