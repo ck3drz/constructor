@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Схемы станций — конструктор путевых схем{% endblock %}
+{% block bodyclass %}list-page{% endblock %}
+
+{% block body %}
+<header class="topbar">
+  <span class="brand">
+    <span class="brand-icon">⛦</span>
+    <span class="brand-text">Конструктор путевых схем</span>
+  </span>
+  <div class="spacer"></div>
+  <button id="btn-new" class="primary">+ Новая схема</button>
+</header>
+
+<main class="list-wrap">
+  <p class="lead">
+    Схемы хранятся на сервере в базе SQLite. Откройте схему в редакторе, чтобы
+    расставить пути, стрелочные переводы, светофоры и предельные столбики,
+    затем выгрузите её в SVG, PNG или распечатайте.
+  </p>
+
+  <div id="scheme-list" class="scheme-list">
+    {% for item in schemes %}
+    <article class="scheme-card" data-id="{{ item.id }}">
+      <a class="scheme-card-main" href="{{ url_for('editor', scheme_id=item.id) }}">
+        <h2>{{ item.title or 'Без названия' }}</h2>
+        <p class="meta">
+          {% if item.station %}<span>Станция: <b>{{ item.station }}</b></span>{% endif %}
+          {% if item.code %}<span>Код ЕСР: <b>{{ item.code }}</b></span>{% endif %}
+          <span>Изменена: {{ item.updated_at[:16].replace('T', ' ') }} UTC</span>
+        </p>
+      </a>
+      <div class="scheme-card-actions">
+        <a class="btn" href="{{ url_for('editor', scheme_id=item.id) }}">Редактор</a>
+        <a class="btn" href="{{ url_for('print_page', scheme_id=item.id) }}" target="_blank">Печать</a>
+        <a class="btn" href="{{ url_for('api_export_svg', scheme_id=item.id) }}?frame=1&amp;download=1">SVG</a>
+        <button class="btn" data-act="duplicate">Дублировать</button>
+        <button class="btn danger" data-act="delete">Удалить</button>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+
+  <div id="empty-state" class="empty-state {% if schemes %}hidden{% endif %}">
+    <h2>Пока нет ни одной схемы</h2>
+    <p>Создайте первую схему — сервер сразу загрузит демонстрационную станцию,
+       если база пуста.</p>
+    <button class="primary" id="btn-new-2">+ Создать схему</button>
+  </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script>window.CATALOG = {{ catalog | tojson }};</script>
+<script src="{{ url_for('static', filename='js/schemes.js') }}"></script>
+{% endblock %}

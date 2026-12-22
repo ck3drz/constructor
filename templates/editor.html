@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ record.scheme.meta.title }} — конструктор путевых схем{% endblock %}
+{% block bodyclass %}editor-page{% endblock %}
+
+{% block body %}
+<header class="topbar">
+  <a class="brand" href="{{ url_for('schemes_page') }}" title="К списку схем">
+    <span class="brand-icon">⛦</span>
+    <span class="brand-text">Путевая схема</span>
+  </a>
+
+  <input id="scheme-title" class="title-input" type="text"
+         value="{{ record.scheme.meta.title }}" spellcheck="false"
+         aria-label="Название схемы">
+  <span id="dirty-dot" class="dirty-dot" title="Есть несохранённые изменения"></span>
+
+  <div class="spacer"></div>
+
+  <div class="tools">
+    <button id="btn-undo" class="icon-btn" title="Отменить (Ctrl+Z)">↶</button>
+    <button id="btn-redo" class="icon-btn" title="Повторить (Ctrl+Y)">↷</button>
+    <button id="btn-fit" title="Показать всю схему (F)">⤢&nbsp;Всё</button>
+    <button id="btn-grid" class="toggle on" title="Сетка (G)">Сетка</button>
+    <button id="btn-sections" class="toggle on"
+            title="Показывать границы и номера участков пути">Участки</button>
+    <button id="btn-check" title="Проверить схему">
+      Проверка&nbsp;<span id="issue-badge" class="badge">0</span>
+    </button>
+    <div class="menu-wrap">
+      <button id="btn-menu" title="Дополнительно">Ещё ▾</button>
+      <div id="menu-list" class="menu-list hidden">
+        <button data-act="tables">Таблицы зависимостей маршрутов…</button>
+        <button data-act="build-routes">Собрать маршруты автоматически</button>
+        <button data-act="rebuild-sections">Пересчитать участки пути</button>
+        <hr>
+        <button data-act="export-svg">Скачать SVG (серверный рендер)</button>
+        <button data-act="export-png">Скачать PNG</button>
+        <button data-act="export-json">Скачать JSON схемы</button>
+        <button data-act="print">Печать / PDF</button>
+        <hr>
+        <button data-act="duplicate">Дублировать схему</button>
+        <button data-act="export-all">Экспорт всех схем (JSON)</button>
+        <hr>
+        <button data-act="delete" class="danger">Удалить схему</button>
+      </div>
+    </div>
+    <button id="btn-save" class="primary" title="Сохранить (Ctrl+S)">Сохранить</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <aside class="panel palette-panel">
+    <div class="panel-head">
+      <input id="palette-search" type="search" placeholder="Поиск элемента…" spellcheck="false">
+    </div>
+    <div id="palette" class="palette"></div>
+    <div class="palette-foot">
+      <kbd>ЛКМ</kbd> поставить / выделить · <kbd>ПКМ</kbd> или <kbd>Esc</kbd> отменить инструмент<br>
+      <kbd>Пробел</kbd>+тяга — сдвиг · <kbd>Колесо</kbd> — масштаб · <kbd>Del</kbd> — удалить
+    </div>
+  </aside>
+
+  <section class="board-wrap">
+    <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="hud">
+      <span id="hud-zoom">100%</span>
+      <span id="hud-pos">0; 0</span>
+      <span id="hud-sel">ничего не выбрано</span>
+    </div>
+    <div id="toast" class="toast"></div>
+    <div id="drop-hint" class="drop-hint">Кликните по полю, чтобы поставить элемент</div>
+  </section>
+
+  <aside class="panel inspector-panel">
+    <div class="tabs" id="tabs">
+      <button data-tab="props" class="active">Свойства</button>
+      <button data-tab="routes">Маршруты</button>
+      <button data-tab="sections">Участки</button>
+      <button data-tab="scheme">Схема</button>
+      <button data-tab="check">Проверка</button>
+      <button data-tab="report">Ведомости</button>
+    </div>
+    <div class="tab-body" id="tab-props"></div>
+    <div class="tab-body hidden" id="tab-routes"></div>
+    <div class="tab-body hidden" id="tab-sections"></div>
+    <div class="tab-body hidden" id="tab-scheme"></div>
+    <div class="tab-body hidden" id="tab-check"></div>
+    <div class="tab-body hidden" id="tab-report"></div>
+  </aside>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.SCHEME_ID = {{ record.id | tojson }};
+  window.SCHEME_RECORD = {{ record.scheme | tojson }};
+  window.SCHEME_LIST = {{ schemes | tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/geometry.js') }}"></script>
+<script src="{{ url_for('static', filename='js/render.js') }}"></script>
+<script src="{{ url_for('static', filename='js/dep-table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/editor.js') }}"></script>
+{% endblock %}

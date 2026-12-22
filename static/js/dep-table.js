@@ -1,0 +1,186 @@
+/* Таблица основных маршрутов: строки — маршруты, столбцы — стрелки и участки.
+   Общий рендерер для редактора и страницы таблиц (см. railway/routes.py). */
+window.Rail = window.Rail || {};
+
+(function (Rail) {
+  'use strict';
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function input(value, size, onChange) {
+    const node = document.createElement('input');
+    node.type = 'text';
+    node.value = value === undefined || value === null ? '' : value;
+    if (size) node.size = size;
+    node.addEventListener('input', function () { onChange(node.value); });
+    return node;
+  }
+
+  /**
+   * Рисует таблицу основных маршрутов.
+   * host — контейнер, table — данные из /api/report (dependencyTable),
+   * options.scheme + options.onChange включают правку прямо в таблице.
+   */
+  Rail.renderDependencyTable = function (host, table, options) {
+    options = options || {};
+    host.textContent = '';
+    if (!table || !table.rows || !table.rows.length) {
+      host.appendChild(el('p', 'muted', 'Маршруты не заданы.'));
+      return;
+    }
+    const editable = !!options.editable && !!options.scheme;
+    const scheme = options.scheme;
+    const switches = table.switchColumns || [];
+    const sections = table.sectionColumns || [];
+
+    const routeById = function (id) {
+      return ((scheme && scheme.routes) || []).find(function (route) {
+        return route.id === id;
+      });
+    };
+    const changed = function () {
+      if (options.onChange) options.onChange();
+    };
+
+    const wrap = el('div', 'dep-wrap');
+    const grid = el('table', 'grid-table dep-table');
+    const thead = el('thead');
+
+    const headTop = el('tr');
+    const headSecond = el('tr');
+
+    const nameHead = el('th', 'vhead', 'Наименование');
+    nameHead.rowSpan = 2;
+    nameHead.colSpan = 2;
+    headTop.appendChild(nameHead);
+
+    [['Номер маршрута', 7], ['Наименование маршрута', null], ['Литер светофора', null]]
+      .forEach(function (pair) {
+        const th = el('th', 'vhead', pair[0]);
+        th.rowSpan = 2;
+        if (pair[1]) th.style.minWidth = pair[1] + 'px';
+        headTop.appendChild(th);
+      });
+
+    if (switches.length) {
+      const th = el('th', 'vhead group-head', 'Стрелки');
+      th.colSpan = switches.length;
+      headTop.appendChild(th);
+    }
+    if (sections.length) {
+      const th = el('th', 'vhead group-head', 'Участки пути');
+      th.colSpan = sections.length;
+      headTop.appendChild(th);
+    }
+    thead.appendChild(headTop);
+
+    const directionHead = el('th', null, 'Направление');
+    directionHead.rowSpan = 2;
+    headSecond.appendChild(directionHead);
+    const kindHead = el('th', null, 'Вид маршрута');
+    kindHead.rowSpan = 2;
+    headSecond.appendChild(kindHead);
+
+    switches.forEach(function (column) {
+      const th = el('th', 'dep-number', column.label);
+      th.title = 'Стрелка' + (column.numbers.length > 1 ? 'и ' : ' ') + column.label;
+      headSecond.appendChild(th);
+    });
+    sections.forEach(function (column) {
+      const th = el('th', 'section-head', column.name);
+      th.title = 'Участок ' + column.name + ' (путь ' + column.track + ')';
+      headSecond.appendChild(th);
+    });
+    thead.appendChild(headSecond);
+    grid.appendChild(thead);
+
+    const tbody = el('tbody');
+    let index = 0;
+    (table.groups || []).forEach(function (group) {
+      const directionCell = el('td', 'group-cell', group.label);
+      directionCell.rowSpan = group.count;
+      group.types.forEach(function (type, typeIndex) {
+        const typeCell = el('td', 'group-cell', type.label);
+        typeCell.rowSpan = type.count;
+        for (let i = 0; i < type.count; i += 1) {
+          const row = table.rows[index];
+          index += 1;
+          if (!row) continue;
+          const tr = el('tr');
+          if (typeIndex === 0 && i === 0) tr.appendChild(directionCell);
+          if (i === 0) tr.appendChild(typeCell);
+
+          const numberCell = el('td', 'dep-number');
+          if (editable) {
+            numberCell.appendChild(input(row.number, 3, function (value) {
+              const route = routeById(row.id);
+              if (route) { route.number = value; changed(); }
+            }));
+          } else {
+            numberCell.textContent = row.number;
+          }
+          tr.appendChild(numberCell);
+
+          const nameCell = el('td', 'dep-name');
+          if (editable) {
+            nameCell.appendChild(input(row.shortName, 14, function (value) {
+              const route = routeById(row.id);
+              if (route) { route.name = value; changed(); }
+            }));
+          } else {
+            nameCell.textContent = row.shortName;
+          }
+          nameCell.title = row.name || row.shortName;
+          tr.appendChild(nameCell);
+
+          tr.appendChild(el('td', 'dep-number strong', row.signal));
+
+          switches.forEach(function (column) {
+            const value = row.switches[column.id];
+            const cell = el('td', 'dep-cell' + (value ? ' pos-' + (value === '+' ? 'plus' : 'minus') : ''),
+              value || '·');
+            if (editable) {
+              cell.classList.add('editable');
+              cell.title = 'Щёлкните, чтобы изменить положение';
+              cell.addEventListener('click', function () {
+                const route = routeById(row.id);
+                if (!route) return;
+                const next = value === undefined || value === null ? 'plus'
+                  : (value === '+' ? 'minus' : null);
+                route.switches = (route.switches || []).filter(function (item) {
+                  return column.ids.indexOf(item.id) < 0;
+                });
+                if (next) {
+                  column.ids.forEach(function (elementId) {
+                    route.switches.push({ id: elementId, pos: next });
+                  });
+                }
+                changed();
+              });
+            }
+            tr.appendChild(cell);
+          });
+
+          sections.forEach(function (column) {
+            const value = row.sections[column.id];
+            tr.appendChild(el('td', 'dep-cell section-cell'
+              + (value ? ' filled' : ''), value ? String(value) : '·'));
+          });
+
+          tbody.appendChild(tr);
+        }
+      });
+    });
+    grid.appendChild(tbody);
+    wrap.appendChild(grid);
+    host.appendChild(wrap);
+
+    const hint = el('p', 'hint-row', table.comment || '');
+    host.appendChild(hint);
+  };
+}(window.Rail));

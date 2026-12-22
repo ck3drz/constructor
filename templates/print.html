@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}{{ record.scheme.meta.title }} — печать{% endblock %}
+{% block bodyclass %}print-page{% endblock %}
+
+{% block body %}
+<div class="print-toolbar">
+  <a class="btn" href="{{ url_for('editor', scheme_id=record.id) }}">← В редактор</a>
+  <a class="btn" href="{{ url_for('api_export_svg', scheme_id=record.id) }}?frame=1&amp;download=1">Скачать SVG</a>
+  <a class="btn" href="{{ url_for('api_export_json', scheme_id=record.id) }}">Скачать JSON</a>
+  <div class="spacer"></div>
+  <button class="primary" onclick="window.print()">Печать</button>
+</div>
+
+<article class="print-sheet">
+  <div class="scheme-frame">{{ svg | safe }}</div>
+
+  <h2>Таблица основных маршрутов</h2>
+  <p class="muted">{{ report.dependencyTable.comment }}</p>
+  {% set dt = report.dependencyTable %}
+  {% if dt.rows %}
+  <table class="report-table dep-print">
+    <thead>
+      <tr>
+        <th rowspan="2" colspan="2">Наименование</th>
+        <th rowspan="2">Номер<br>маршрута</th>
+        <th rowspan="2">Наименование<br>маршрута</th>
+        <th rowspan="2">Литер<br>светофора</th>
+        {% if dt.switchColumns %}<th colspan="{{ dt.switchColumns | length }}">Стрелки</th>{% endif %}
+        {% if dt.sectionColumns %}<th colspan="{{ dt.sectionColumns | length }}">Участки пути</th>{% endif %}
+      </tr>
+      <tr>
+        {% for column in dt.switchColumns %}<th>{{ column.label }}</th>{% endfor %}
+        {% for column in dt.sectionColumns %}<th>{{ column.name }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% set ns = namespace(index = 0) %}
+      {% for group in dt.groups %}
+        {% for kind in group.types %}
+          {% for i in range(kind.count) %}
+            {% set row = dt.rows[ns.index] %}
+            {% set ns.index = ns.index + 1 %}
+            <tr>
+              {% if row.directionStart %}<td class="group-cell" rowspan="{{ group.count }}">{{ group.label }}</td>{% endif %}
+              {% if row.typeStart %}<td class="group-cell" rowspan="{{ kind.count }}">{{ kind.label }}</td>{% endif %}
+              <td class="center">{{ row.number }}</td>
+              <td>{{ row.shortName }}</td>
+              <td class="center">{{ row.signal }}</td>
+              {% for column in dt.switchColumns %}
+                <td class="center sign">{{ row.switches.get(column.id, '·') }}</td>
+              {% endfor %}
+              {% for column in dt.sectionColumns %}
+                <td class="center section">{{ row.sections.get(column.id, '·') }}</td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        {% endfor %}
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Маршруты не заданы.</p>
+  {% endif %}
+
+  <h2>Ведомость участков пути (рельсовых цепей)</h2>
+  <table class="report-table">
+    <thead><tr><th>Участок</th><th>Путь</th><th>Границы, клетки</th><th>Длина, кл.</th>
+      <th>Стрелки</th><th>Светофоры</th><th>Маршруты</th></tr></thead>
+    <tbody>
+    {% for row in report.sections %}
+      <tr>
+        <td>{{ row.name }}</td>
+        <td>{{ row.track }}</td>
+        <td>{{ row.bounds }}</td>
+        <td>{{ row.length }}</td>
+        <td>{{ row.switches }}</td>
+        <td>{{ row.signals }}</td>
+        <td>{{ row.routes | join(', ') }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">Участки не найдены</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Привязка светофоров к путям</h2>
+  <table class="report-table">
+    <thead><tr><th>Литер</th><th>Назначение</th><th>Тип</th><th>Путь</th>
+      <th>Как определён</th><th>Разрешает</th><th>Показание</th><th>Маршруты</th></tr></thead>
+    <tbody>
+    {% for row in report.bindings %}
+      <tr>
+        <td>{{ row.label }}</td>
+        <td>{{ row.purpose }}</td>
+        <td>{{ row.kind }}</td>
+        <td>{{ row.track }}</td>
+        <td>{{ 'вручную' if row.trackManual else 'по геометрии' }}</td>
+        <td>{{ row.face }}</td>
+        <td>{{ row.aspect }}</td>
+        <td>{{ row.routes | join(', ') }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">Светофоров нет</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  {% if report.hostility %}
+  <h2>Взаимно враждебные маршруты ({{ report.hostility | length }} пар)</h2>
+  <table class="report-table">
+    <thead><tr><th>Маршрут</th><th>Название</th><th>Враждебен</th><th>Название</th>
+      <th>Причина</th></tr></thead>
+    <tbody>
+    {% for row in report.hostility %}
+      <tr><td>{{ row.a }}</td><td>{{ row.aName }}</td><td>{{ row.b }}</td>
+          <td>{{ row.bName }}</td><td>{{ row.reason }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h2>Ведомость стрелочных переводов</h2>
+  <table class="report-table">
+    <thead><tr><th>№</th><th>Тип</th><th>Марка</th><th>Сторона</th><th>Отклонение</th><th>Координаты</th></tr></thead>
+    <tbody>
+    {% for row in report.switches %}
+      <tr><td>{{ row.number }}</td><td>{{ row.kind }}</td><td>{{ row.mark }}</td>
+          <td>{{ row.hand }}</td><td>{{ row.branch }}</td><td>{{ row.x }}; {{ row.y }}</td></tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">Стрелочных переводов нет</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Ведомость путей</h2>
+  <table class="report-table">
+    <thead><tr><th>Путь</th><th>Назначение</th><th>Длина, клеток</th><th>Длина, м</th><th>Координаты</th></tr></thead>
+    <tbody>
+    {% for row in report.tracks %}
+      <tr><td>{{ row.label }}</td><td>{{ row.kind }}</td><td>{{ row.cells }}</td>
+          <td>{{ row.meters }}</td><td>{{ row.x }}; {{ row.y }}</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">Путей нет</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Светофоры</h2>
+  <table class="report-table">
+    <thead><tr><th>Литер</th><th>Тип</th><th>Показание</th><th>Козырёк</th><th>Координаты</th></tr></thead>
+    <tbody>
+    {% for row in report.signals %}
+      <tr><td>{{ row.label }}</td><td>{{ row.kind }}</td><td>{{ row.aspect }}</td>
+          <td>{{ row.face }}</td><td>{{ row.x }}; {{ row.y }}</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">Светофоров нет</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if report.issues %}
+  <h2>Замечания ({{ report.summary.errors }} ошибок, {{ report.summary.warnings }} предупреждений)</h2>
+  <ul class="issue-list">
+    {% for issue in report.issues %}
+      <li class="issue-{{ issue.level }}">{{ issue.message }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</article>
+{% endblock %}

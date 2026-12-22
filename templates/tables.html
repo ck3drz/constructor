@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Таблицы зависимостей — {{ record.scheme.meta.title }}{% endblock %}
+{% block bodyclass %}tables-page{% endblock %}
+
+{% block body %}
+<header class="topbar">
+  <a class="btn" href="{{ url_for('editor', scheme_id=record.id) }}">← В редактор</a>
+  <span class="brand"><span class="brand-icon">⛦</span>
+    <span class="brand-text">{{ record.scheme.meta.title }}</span></span>
+  <span class="muted" id="tables-state">загружено</span>
+  <div class="spacer"></div>
+  <button id="btn-rebuild" title="Заново построить маршруты по геометрии схемы">
+    Собрать маршруты
+  </button>
+  <button id="btn-refresh" title="Пересчитать враждебность маршрутов">Пересчитать</button>
+  <button id="btn-add-route">+ Маршрут</button>
+  <button id="btn-save" class="primary">Сохранить</button>
+  <a class="btn" href="{{ url_for('print_page', scheme_id=record.id) }}" target="_blank">Печать</a>
+</header>
+
+<main class="tables-wrap">
+  <div id="tables-root"></div>
+</main>
+
+<div id="toast" class="toast"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.SCHEME_ID = {{ record.id | tojson }};
+  window.SCHEME_RECORD = {{ record.scheme | tojson }};
+  window.REPORT = {{ report | tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/dep-table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tables.js') }}"></script>
+{% endblock %}
