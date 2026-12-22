@@ -2087,18 +2087,114 @@
     return title.replace(/[^\wа-яА-ЯёЁ \-()]/g, '_').slice(0, 60).trim() || 'shema';
   }
 
-  async function exportArduino() {
+  const arduinoState = {
+    code: '',
+    data: null,
+    swMode: 'toggle',
+    swPin: 5,
+  };
+
+  async function generateArduino(data) {
     try {
-      const data = await api('/api/arduino', {
+      const result = await api('/api/arduino', {
         method: 'POST',
-        body: JSON.stringify({ scheme: state.scheme }),
+        body: JSON.stringify(Object.assign({
+          scheme: state.scheme,
+          sw_mode: arduinoState.swMode,
+        }, data || {})),
       });
-      download(new Blob([data.code], { type: 'text/plain;charset=utf-8' }),
-        fileStem() + '.ino');
-      toast('Arduino-скетч сохранён (стрелок: ' + data.arrows.length + ')');
+      arduinoState.code = result.code || '';
+      arduinoState.data = result;
+      renderArduinoDialog();
+      return result;
     } catch (error) {
       toast('Ошибка генерации скетча: ' + error.message);
+      throw error;
     }
+  }
+
+  async function refreshArduinoPreview() {
+    $('#arduino-code').textContent = 'Генерация кода…';
+    $('#arduino-meta').textContent = '';
+    $('#arduino-warnings').innerHTML = '';
+    try {
+      await generateArduino();
+    } catch (error) {
+      arduinoState.code = '';
+      arduinoState.data = null;
+      $('#arduino-code').textContent = 'Ошибка генерации: ' + error.message;
+    }
+  }
+
+  async function openArduinoDialog() {
+    const dialog = $('#arduino-dialog');
+    if (!dialog) return;
+    dialog.classList.remove('hidden');
+    const mode = $('#arduino-mode');
+    if (mode) mode.value = arduinoState.swMode;
+    await refreshArduinoPreview();
+  }
+
+  function closeArduinoDialog() {
+    const dialog = $('#arduino-dialog');
+    if (dialog) dialog.classList.add('hidden');
+  }
+
+  function renderArduinoDialog() {
+    if (!arduinoState.data) return;
+    const data = arduinoState.data;
+    const codeNode = $('#arduino-code');
+    const metaNode = $('#arduino-meta');
+    const warningsNode = $('#arduino-warnings');
+    if (codeNode) codeNode.textContent = arduinoState.code;
+    if (metaNode) {
+      metaNode.textContent = 'Стрелок: ' + (data.arrows || []).length
+        + ' · режим: ' + (data.swMode || arduinoState.swMode)
+        + (data.swPin ? ' (SW_PIN ' + data.swPin + ')' : '')
+        + ' · строк: ' + arduinoState.code.split('\n').length;
+    }
+    if (warningsNode) {
+      const warnings = data.warnings || [];
+      warningsNode.innerHTML = '';
+      warnings.forEach(function (text) {
+        const line = document.createElement('div');
+        line.className = 'arduino-warning';
+        line.textContent = text;
+        warningsNode.appendChild(line);
+      });
+      warningsNode.classList.toggle('hidden', !warnings.length);
+    }
+  }
+
+  function copyArduinoCode() {
+    if (!arduinoState.code) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(arduinoState.code).then(function () {
+        toast('Код скопирован в буфер обмена');
+      }, function () {
+        toast('Не удалось скопировать код');
+      });
+    } else {
+      const area = document.createElement('textarea');
+      area.value = arduinoState.code;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      document.body.removeChild(area);
+      toast('Код скопирован в буфер обмена');
+    }
+  }
+
+  function downloadArduinoCode() {
+    if (!arduinoState.code) return;
+    download(new Blob([arduinoState.code], { type: 'text/plain;charset=utf-8' }),
+      fileStem() + '.ino');
+    toast('Arduino-скетч сохранён');
+  }
+
+  async function exportArduino() {
+    if (!arduinoState.code) return openArduinoDialog();
+    downloadArduinoCode();
   }
 
   function exportPng(scale) {
@@ -2174,6 +2270,9 @@
       case 'export-arduino':
         exportArduino();
         break;
+      case 'view-arduino':
+        openArduinoDialog();
+        break;
       case 'export-all':
         window.location.href = '/api/export/all';
         break;
@@ -2221,6 +2320,14 @@
   // ------------------------------------------------------------------ клавиши
 
   function onKeyDown(event) {
+    const arduinoDialog = $('#arduino-dialog');
+    if (arduinoDialog && !arduinoDialog.classList.contains('hidden')) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeArduinoDialog();
+      }
+      return;
+    }
     const target = event.target;
     const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
       || target.tagName === 'SELECT' || target.isContentEditable);
@@ -2301,6 +2408,25 @@
       renderOverlay();
     });
     $('#btn-save').addEventListener('click', function () { saveScheme(); });
+    const arduinoDialog = $('#arduino-dialog');
+    if (arduinoDialog) {
+      arduinoDialog.addEventListener('click', function (event) {
+        if (event.target === arduinoDialog) closeArduinoDialog();
+      });
+      const close = $('#arduino-close');
+      if (close) close.addEventListener('click', closeArduinoDialog);
+      const refresh = $('#arduino-refresh');
+      if (refresh) refresh.addEventListener('click', refreshArduinoPreview);
+      const copy = $('#arduino-copy');
+      if (copy) copy.addEventListener('click', copyArduinoCode);
+      const downloadBtn = $('#arduino-download');
+      if (downloadBtn) downloadBtn.addEventListener('click', downloadArduinoCode);
+      const mode = $('#arduino-mode');
+      if (mode) mode.addEventListener('change', function () {
+        arduinoState.swMode = this.value === 'per-arrow' ? 'per-arrow' : 'toggle';
+        refreshArduinoPreview();
+      });
+    }
     $('#btn-menu').addEventListener('click', function (event) {
       event.stopPropagation();
       $('#menu-list').classList.toggle('hidden');

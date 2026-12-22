@@ -1015,6 +1015,27 @@ class ArduinoApiTest(unittest.TestCase):
         self.assertEqual(empty.status_code, 422)
         self.assertIn("error", empty.get_json())
 
+    def test_editor_has_arduino_viewer(self):
+        record = self.client.get("/api/schemes").get_json()["schemes"][0]
+        body = self.client.get(f"/editor/{record['id']}").data.decode("utf-8")
+        for needle in (
+            'id="arduino-dialog"',
+            'id="arduino-code"',
+            'id="arduino-mode"',
+            'id="arduino-refresh"',
+            'id="arduino-copy"',
+            'id="arduino-download"',
+            'data-act="view-arduino"',
+        ):
+            self.assertIn(needle, body)
+
+        script_response = self.client.get("/static/js/editor.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("openArduinoDialog", script)
+        self.assertIn("copyArduinoCode", script)
+        self.assertIn("/api/arduino", script)
+
     def test_export_arduino_endpoint(self):
         created = self.client.post("/api/schemes", json={
             "scheme": {"meta": {"title": "Станция Ардуино"},

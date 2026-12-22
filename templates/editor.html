@@ -37,6 +37,7 @@
         <button data-act="export-png">Скачать PNG</button>
         <button data-act="export-json">Скачать JSON схемы</button>
         <button data-act="export-arduino">Скачать Arduino-скетч (.ino)</button>
+        <button data-act="view-arduino">Просмотреть Arduino-код…</button>
         <button data-act="print">Печать / PDF</button>
         <hr>
         <button data-act="duplicate">Дублировать схему</button>
@@ -71,6 +72,30 @@
     <div id="toast" class="toast"></div>
     <div id="drop-hint" class="drop-hint">Кликните по полю, чтобы поставить элемент</div>
   </section>
+
+  <div id="arduino-dialog" class="modal hidden" role="dialog" aria-modal="true"
+       aria-labelledby="arduino-title">
+    <div class="modal-card arduino-modal">
+      <div class="modal-head">
+        <h2 id="arduino-title">Arduino-скетч станции</h2>
+        <span id="arduino-meta" class="muted modal-meta"></span>
+        <div class="spacer"></div>
+        <label class="arduino-mode">
+          Режим переключателей:
+          <select id="arduino-mode">
+            <option value="toggle">общий SW_PIN</option>
+            <option value="per-arrow">свой у каждого</option>
+          </select>
+        </label>
+        <button id="arduino-refresh" title="Пересобрать по текущей схеме">Пересобрать</button>
+        <button id="arduino-copy">Копировать</button>
+        <button id="arduino-download" class="primary">Скачать .ino</button>
+        <button id="arduino-close" title="Закрыть (Esc)">×</button>
+      </div>
+      <div id="arduino-warnings" class="arduino-warnings hidden"></div>
+      <pre id="arduino-code" class="arduino-code" tabindex="0"></pre>
+    </div>
+  </div>
 
   <aside class="panel inspector-panel">
     <div class="tabs" id="tabs">
