@@ -988,6 +988,86 @@ class ArduinoGenTest(unittest.TestCase):
         with self.assertRaises(arduino_gen.ArduinoGenError):
             arduino_gen.build_sketch(scheme, sw_mode="unknown")
 
+    def test_layout_signs_demo(self):
+        result = arduino_gen.generate(demo_scheme())
+        code = result["code"]
+        self.assertEqual(len(result["signals"]), 10)
+        self.assertEqual([m["address"] for m in result["pcfModules"]],
+                         [0x20, 0x21, 0x22, 0x23])
+        for needle in (
+            '#include "LayoutSigns.h"',
+            "#include <Wire.h>",
+            "#include <Adafruit_PCF8574.h>",
+            "Adafruit_PCF8574 pcf0;",
+            "Svetofor svet1(true);",
+            "void setupSignals()",
+            "void processSignals()",
+            "svet1.set_pcf_pin(0, &pcf0, 0);",
+            "svet1.set(2, LOW);",
+            "svet1.save_as_default();",
+            "    setupSignals();",
+            "    processSignals();",
+        ):
+            self.assertIn(needle, code)
+        self.assertEqual(code.count(".work();"), 10)
+        # 30 огней (10 светофоров по 3) распределены по 4 модулям PCF8574
+        self.assertEqual(len(result["pcfModules"]), 4)
+        lamps = [lamp for s in result["signals"] for lamp in s["lamps"]]
+        self.assertEqual(len(lamps), 30)
+        self.assertEqual(lamps[-1]["module"], 3)
+        self.assertEqual(lamps[-1]["pin"], 5)
+
+    def test_layout_signs_direct_and_lunar(self):
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("switch", 0, 0, number="1"),
+            model.make_element("signal", 0, 0, label="A", aspect="red",
+                               lunar=True, blink=True),
+        ]
+        result = arduino_gen.generate(scheme, signal_mode="arduino")
+        code = result["code"]
+        self.assertEqual(len(result["signals"]), 1)
+        self.assertEqual(result["pcfModules"], [])
+        self.assertIn('#include "LayoutSigns.h"', code)
+        self.assertNotIn("Adafruit_PCF8574", code)
+        self.assertIn("Svetofor svet1(false);", code)
+        self.assertIn("#define SV1_LAMP3_PIN", code)
+        self.assertIn("svet1.set_ard_pin(3, SV1_LAMP3_PIN);", code)
+        self.assertIn("svet1.set(0, LOW);", code)
+        self.assertIn("svet1.set(1, HIGH);", code)
+        self.assertIn("svet1.blink_on(0);", code)
+        self.assertIn("svet1.work();", code)
+
+        lunar_only = model.blank_scheme()
+        lunar_only["elements"] = [
+            model.make_element("switch", 0, 0, number="1"),
+            model.make_element("signal", 0, 0, label="M", aspect="lunar"),
+        ]
+        lunar_result = arduino_gen.generate(lunar_only, signal_mode="arduino")
+        self.assertEqual(lunar_result["signals"][0]["lampCount"], 3)
+        self.assertEqual(lunar_result["signals"][0]["activeLamps"], [2])
+        self.assertIn("svet1.set(2, LOW);", lunar_result["code"])
+
+        off_result = arduino_gen.generate(scheme, signal_mode="off")
+        self.assertEqual(off_result["signals"], [])
+
+        pcf_result = arduino_gen.generate(scheme, signal_mode="pcf")
+        self.assertEqual(len(pcf_result["pcfModules"]), 1)
+        self.assertIn("Svetofor svet1(true);", pcf_result["code"])
+        self.assertIn("svet1.set_pcf_pin(3, &pcf0, 3);", pcf_result["code"])
+
+    def test_layout_signs_off_and_errors(self):
+        off = arduino_gen.generate(demo_scheme(), signal_mode="off")
+        self.assertEqual(off["signals"], [])
+        self.assertEqual(off["pcfModules"], [])
+        self.assertNotIn("LayoutSigns", off["code"])
+        self.assertNotIn("Svetofor", off["code"])
+
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(demo_scheme(), signal_mode="arduino")
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(demo_scheme(), signal_mode="unknown")
+
     def test_generation_is_deterministic(self):
         scheme = demo_scheme()
         self.assertEqual(arduino_gen.build_sketch(scheme),
@@ -1010,6 +1090,18 @@ class ArduinoApiTest(unittest.TestCase):
         self.assertEqual(len(data["arrows"]), 10)
         self.assertEqual(data["swMode"], "toggle")
 
+        signals = self.client.post("/api/arduino", json={
+            "scheme": demo_scheme(), "signal_mode": "off",
+        }).get_json()
+        self.assertEqual(signals["signals"], [])
+        self.assertNotIn("LayoutSigns", signals["code"])
+
+        layout = self.client.post("/api/arduino", json={
+            "scheme": demo_scheme(),
+        }).get_json()
+        self.assertEqual(len(layout["signals"]), 10)
+        self.assertIn('#include "LayoutSigns.h"', layout["code"])
+
         empty = self.client.post("/api/arduino",
                                  json={"scheme": model.blank_scheme()})
         self.assertEqual(empty.status_code, 422)
@@ -1022,6 +1114,7 @@ class ArduinoApiTest(unittest.TestCase):
             'id="arduino-dialog"',
             'id="arduino-code"',
             'id="arduino-mode"',
+            'id="arduino-signal-mode"',
             'id="arduino-refresh"',
             'id="arduino-copy"',
             'id="arduino-download"',

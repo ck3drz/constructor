@@ -2092,6 +2092,7 @@
     data: null,
     swMode: 'toggle',
     swPin: 5,
+    signalMode: 'auto',
   };
 
   async function generateArduino(data) {
@@ -2101,6 +2102,7 @@
         body: JSON.stringify(Object.assign({
           scheme: state.scheme,
           sw_mode: arduinoState.swMode,
+          signal_mode: arduinoState.signalMode,
         }, data || {})),
       });
       arduinoState.code = result.code || '';
@@ -2132,6 +2134,8 @@
     dialog.classList.remove('hidden');
     const mode = $('#arduino-mode');
     if (mode) mode.value = arduinoState.swMode;
+    const signalMode = $('#arduino-signal-mode');
+    if (signalMode) signalMode.value = arduinoState.signalMode;
     await refreshArduinoPreview();
   }
 
@@ -2148,7 +2152,11 @@
     const warningsNode = $('#arduino-warnings');
     if (codeNode) codeNode.textContent = arduinoState.code;
     if (metaNode) {
+      const signalCount = (data.signals || []).length;
+      const pcfCount = (data.pcfModules || []).length;
       metaNode.textContent = 'Стрелок: ' + (data.arrows || []).length
+        + ' · светофоров: ' + signalCount
+        + (pcfCount ? ' (PCF8574 модулей: ' + pcfCount + ')' : '')
         + ' · режим: ' + (data.swMode || arduinoState.swMode)
         + (data.swPin ? ' (SW_PIN ' + data.swPin + ')' : '')
         + ' · строк: ' + arduinoState.code.split('\n').length;
@@ -2424,6 +2432,12 @@
       const mode = $('#arduino-mode');
       if (mode) mode.addEventListener('change', function () {
         arduinoState.swMode = this.value === 'per-arrow' ? 'per-arrow' : 'toggle';
+        refreshArduinoPreview();
+      });
+      const signalMode = $('#arduino-signal-mode');
+      if (signalMode) signalMode.addEventListener('change', function () {
+        arduinoState.signalMode = ['auto', 'arduino', 'pcf', 'off']
+          .indexOf(this.value) >= 0 ? this.value : 'auto';
         refreshArduinoPreview();
       });
     }

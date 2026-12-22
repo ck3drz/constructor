@@ -87,6 +87,15 @@
             <option value="per-arrow">свой у каждого</option>
           </select>
         </label>
+        <label class="arduino-mode">
+          Светофоры:
+          <select id="arduino-signal-mode">
+            <option value="auto">Arduino / PCF8574 (авто)</option>
+            <option value="arduino">только Arduino-пины</option>
+            <option value="pcf">PCF8574</option>
+            <option value="off">не генерировать</option>
+          </select>
+        </label>
         <button id="arduino-refresh" title="Пересобрать по текущей схеме">Пересобрать</button>
         <button id="arduino-copy">Копировать</button>
         <button id="arduino-download" class="primary">Скачать .ino</button>

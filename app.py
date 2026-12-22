@@ -307,8 +307,10 @@ def api_export_arduino(scheme_id):
     """Arduino-скетч станции по сохранённой схеме (совместим с stationLib)."""
     record = _current_scheme(scheme_id)
     sw_mode = request.args.get("sw_mode", "toggle")
+    signal_mode = request.args.get("signal_mode", "auto")
     try:
-        code = arduino_gen.build_sketch(record["scheme"], sw_mode=sw_mode)
+        code = arduino_gen.build_sketch(record["scheme"], sw_mode=sw_mode,
+                                        signal_mode=signal_mode)
     except arduino_gen.ArduinoGenError as error:
         return jsonify({"error": str(error)}), 422
     title = record["scheme"]["meta"].get("title") or "station"
@@ -328,8 +330,11 @@ def api_arduino_payload():
     scheme = normalize_scheme(payload.get("scheme") or payload)
     sw_mode = payload.get("sw_mode") or request.args.get("sw_mode", "toggle")
     sw_pin = payload.get("sw_pin") or request.args.get("sw_pin")
+    signal_mode = (payload.get("signal_mode")
+                   or request.args.get("signal_mode", "auto"))
     try:
-        result = arduino_gen.generate(scheme, sw_mode=sw_mode, sw_pin=sw_pin)
+        result = arduino_gen.generate(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
+                                      signal_mode=signal_mode)
     except arduino_gen.ArduinoGenError as error:
         return jsonify({"error": str(error)}), 422
     return jsonify(result)
