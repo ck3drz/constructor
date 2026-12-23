@@ -583,6 +583,20 @@ Python-тесты проверяют каталог и нормализацию 
 HTTP-слой, а `parity*.py` сравнивают ответы Rust-сервера с Python-эталоном
 (мини-станция и демо-схема «Кузнецово»).
 
+## Автосборка (GitHub Actions)
+
+Workflow `.github/workflows/rust-release.yml` запускается на `windows-latest`:
+
+* `push` в `main` — собирает проект и обновляет prerelease `nightly` в GitHub Releases;
+* `push` тега `v*` — публикует версионный GitHub Release;
+* `pull_request` в `main` — прогоняет тесты и сборку, загружает артефакты в Actions;
+* `workflow_dispatch` — ручной запуск; при `release=true` публикует Release с указанным `tag`.
+
+Workflow выполняет `cargo test --locked` и `cargo build --release --locked` для
+Rust-сервера, собирает NSIS-установщик Tauri, формирует portable ZIP и отдельный
+`station-scheme-windows-x64.exe`, а затем выкладывает артефакты в GitHub Actions
+и GitHub Releases.
+
 ## Замечания по реализации
 
 * Основное приложение — **Rust-сервер + Tauri-оболочка**; Python-версия
