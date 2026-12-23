@@ -51,6 +51,35 @@ EEPROM_STRIDE = 4
 #: Сообщение перехода в режим программирования
 ST_MSG = "DEBUG"
 
+#: Библиотека LayoutSigns (Svetofor) хранит не более 6 огней на светофор
+MAX_SIGNAL_LAMPS = 6
+
+#: Фиксированный порядок огней светофора (как в render_svg.py: 0-красный,
+#: 1-жёлтый, 2-зелёный; 3-лунный, 4/6 - резервные жёлтые огни)
+LAMP_RED = 0
+LAMP_YELLOW = 1
+LAMP_GREEN = 2
+LAMP_LUNAR = 3
+
+#: Индексы огней по умолчанию для каждого показания (aspect схемы -> огни)
+ASPECT_LAMPS = {
+    "red": (LAMP_RED,),
+    "yellow": (LAMP_YELLOW,),
+    "green": (LAMP_GREEN,),
+    "lunar": (LAMP_LUNAR,),
+    "off": (),
+}
+
+#: Пул цифровых пинов для огней светофоров (занятые пинами стрелок пропускаются)
+DEFAULT_SIGNAL_PINS = (2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19, 5, 9, 10, 11, 12)
+
+#: I2C-пины Arduino Nano/Uno (A4/A5), нужные для модулей PCF8574
+I2C_PINS = {18, 19}
+
+#: Диапазон стандартных I2C-адресов PCF8574 (A0..A2)
+PCF_BASE_ADDRESS = 0x20
+MAX_PCF_MODULES = 8
+
 
 class ArduinoGenError(ValueError):
     """Ошибка генерации скетча (нет стрелок, конфликт пинов и т. п.)."""
@@ -83,6 +112,238 @@ def _validate_pin(pin, label):
     return pin
 
 
+def _clamp_angle_or_str(value, default):
+    try:
+        angle = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    return max(0, min(180, angle))
+
+
+def _parse_pin_list(raw):
+    """Список явных пинов огней светофора (из строки или массива)."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.replace(";", ",").split(",")]
+        items = parts
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        items = [raw]
+    pins = []
+    for item in items:
+        if item in (None, ""):
+            continue
+        try:
+            pins.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return pins
+
+
+def _signal_sort_key(signal):
+    label = str(signal.get("label", "") or "").strip()
+    return (label.upper(), label, str(signal.get("id", "")))
+
+
+def collect_signals(scheme):
+    """Светофоры схемы в стабильном порядке (по литеру)."""
+    elements = scheme.get("elements") if isinstance(scheme, dict) else None
+    if not isinstance(elements, list):
+        return []
+    signals = [el for el in elements
+               if isinstance(el, dict) and el.get("type") == "signal"]
+    return sorted(signals, key=_signal_sort_key)
+
+
+def _signal_lamp_count(signal):
+    """Сколько огней нужно светофору: 3 цветных + лунный при флаге."""
+    return 4 if bool(signal.get("lunar")) else 3
+
+
+def plan_signals(scheme, used_pins, signal_mode="auto"):
+    """План светофоров для LayoutSigns (Svetofor): пины огней и аспект.
+
+    ``used_pins`` — множество пинов, уже занятых стрелками (сервоприводы,
+    переключатели); они исключаются из пула пинов огней.
+    ``signal_mode``: ``auto`` — на Arduino-пины, а при нехватке на PCF8574;
+    ``arduino`` — только Arduino-пины; ``pcf`` — принудительно PCF8574;
+    ``off`` — светофоры не генерировать.
+    """
+    if signal_mode not in ("auto", "arduino", "pcf", "off"):
+        raise ArduinoGenError("Неизвестный режим светофоров: %s" % signal_mode)
+    signals = collect_signals(scheme)
+    if not signals or signal_mode == "off":
+        return {"signals": [], "pcfModules": [], "warnings": []}
+
+    specs = []
+    for index, signal in enumerate(signals):
+        label = str(signal.get("label", "") or "").strip() or ("S%d" % (index + 1))
+        lamp_count = _signal_lamp_count(signal)
+        aspect = str(signal.get("aspect", "green") or "green")
+        if aspect == "lunar" and lamp_count <= LAMP_LUNAR:
+            # Как в render_svg.py: при отсутствии отдельного лунного линзы
+            # лунно-белое показание загорает на третьем (зелёном) огне
+            active = (LAMP_GREEN,)
+        else:
+            active = ASPECT_LAMPS.get(aspect, ASPECT_LAMPS["green"])
+        blink = bool(signal.get("blink", False))
+        blink_lamp = active[0] if (blink and aspect != "off" and active) else None
+        specs.append({
+            "index": index,
+            "id": str(signal.get("id", "") or ""),
+            "label": label,
+            "aspect": aspect,
+            "lampCount": lamp_count,
+            "activeLamps": list(active),
+            "blinkLamp": blink_lamp,
+        })
+
+    total = sum(spec["lampCount"] for spec in specs)
+    free = [p for p in DEFAULT_SIGNAL_PINS
+            if p not in used_pins and p not in RESERVED_PINS]
+    use_pcf = (signal_mode == "pcf") or (
+        signal_mode != "arduino" and total > len(free))
+    if signal_mode == "arduino" and total > len(free):
+        raise ArduinoGenError(
+            "Не хватило свободных пинов Arduino для огней светофоров: "
+            "нужно %d, свободно %d; используйте PCF8574 или режим signal_mode=auto"
+            % (total, len(free)))
+
+    pcf_modules = []
+    result = []
+    if use_pcf:
+        if used_pins & I2C_PINS:
+            raise ArduinoGenError(
+                "Для PCF8574 нужны свободные I2C-пины A4/A5 (18,19), "
+                "но они заняты стрелками/переключателями")
+        modules_needed = (total + 7) // 8
+        if modules_needed > MAX_PCF_MODULES:
+            raise ArduinoGenError(
+                "Для %d огней светофоров не хватает адресов PCF8574 "
+                "(максимум %d модулей по 8 выводов)"
+                % (total, MAX_PCF_MODULES))
+        pcf_modules = [{"index": i, "address": PCF_BASE_ADDRESS + i}
+                       for i in range(modules_needed)]
+        slot = 0
+        for spec in specs:
+            lamps = []
+            for lamp in range(spec["lampCount"]):
+                module = slot // 8
+                pins = slot % 8
+                slot += 1
+                lamps.append({
+                    "lamp": lamp,
+                    "mode": "pcf",
+                    "pin": pins,
+                    "module": module,
+                    "address": PCF_BASE_ADDRESS + module,
+                })
+            result.append(dict(spec, pcf=True, lamps=lamps))
+    else:
+        cursor = 0
+        for spec in specs:
+            lamps = []
+            for lamp in range(spec["lampCount"]):
+                pin = free[cursor]
+                cursor += 1
+                _validate_pin(pin, "огонь %d светофора %s"
+                              % (lamp, spec["label"]))
+                lamps.append({
+                    "lamp": lamp,
+                    "mode": "arduino",
+                    "pin": pin,
+                    "module": None,
+                    "address": None,
+                })
+            result.append(dict(spec, pcf=False, lamps=lamps))
+    return {"signals": result, "pcfModules": pcf_modules, "warnings": []}
+
+
+def _plan_used_pins(plan):
+    used = set()
+    for arrow in plan.get("arrows", []):
+        used.add(arrow["servoPin"])
+        if arrow.get("swPin") is not None:
+            used.add(arrow["swPin"])
+    if plan.get("swPin") is not None:
+        used.add(plan["swPin"])
+    return used
+
+
+def _signal_pin_lines(signals):
+    lines = []
+    for signal in signals:
+        n = signal["index"] + 1
+        for lamp in signal["lamps"]:
+            if lamp["mode"] == "arduino":
+                lines.append("#define SV%d_LAMP%d_PIN %d" % (
+                    n, lamp["lamp"], lamp["pin"]))
+    return lines
+
+
+def _signal_objects(signals):
+    lines = []
+    for signal in signals:
+        n = signal["index"] + 1
+        lines.append("Svetofor svet%d(%s);   // светофор %s, показание %s" % (
+            n, "true" if signal["pcf"] else "false",
+            signal["label"], signal["aspect"]))
+    return lines
+
+
+def _setup_signals(signals, pcf_modules):
+    lines = []
+    for module in pcf_modules:
+        lines.append("    pcf%d.begin(0x%02X, &Wire);" % (
+            module["index"], module["address"]))
+    if pcf_modules:
+        lines.append("")
+    for signal in signals:
+        n = signal["index"] + 1
+        name = "svet%d" % n
+        lines.append("    // Светофор %s (%s)" % (
+            signal["label"], signal["aspect"]))
+        for lamp in signal["lamps"]:
+            lamp_index = lamp["lamp"]
+            if lamp["mode"] == "arduino":
+                lines.append("    pinMode(SV%d_LAMP%d_PIN, OUTPUT);" % (
+                    n, lamp_index))
+                lines.append("    %s.set_ard_pin(%d, SV%d_LAMP%d_PIN);" % (
+                    name, lamp_index, n, lamp_index))
+            else:
+                lines.append("    pcf%d.pinMode(%d, OUTPUT);" % (
+                    lamp["module"], lamp["pin"]))
+                lines.append("    %s.set_pcf_pin(%d, &pcf%d, %d);" % (
+                    name, lamp_index, lamp["module"], lamp["pin"]))
+        lines.extend(_signal_aspect_lines(signal, "    "))
+        if signal.get("blinkLamp") is not None:
+            lines.append("    %s.blink_on(%d);" % (name, signal["blinkLamp"]))
+        lines.append("    %s.save_as_default();" % name)
+        lines.append("")
+    return lines
+
+
+def _signal_aspect_lines(signal, indent):
+    """Выставляет огни светофора по его показанию через set()."""
+    name = "svet%d" % (signal["index"] + 1)
+    active = set(signal.get("activeLamps") or ())
+    lines = []
+    for lamp in signal["lamps"]:
+        lamp_index = lamp["lamp"]
+        state = "LOW" if lamp_index in active else "HIGH"
+        lines.append("%s%s.set(%d, %s);" % (indent, name, lamp_index, state))
+    return lines
+
+
+def _signal_loop_lines(signals):
+    lines = []
+    for signal in signals:
+        lines.append("    svet%d.work();" % (signal["index"] + 1))
+    return lines
+
+
 def switch_number_key(switch):
     """Ключ сортировки стрелок: числовой номер, затем исходный порядок."""
     raw = str(switch.get("number", "")).strip()
@@ -103,21 +364,24 @@ def collect_switches(scheme):
     return sorted(switches, key=switch_number_key)
 
 
-def plan_station(scheme, sw_mode="toggle", sw_pin=None):
-    """План генерации: пины, углы и адреса EEPROM для каждой стрелки.
+def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
+                 allow_empty=False):
+    """План генерации: стрелки, светофоры (LayoutSigns), пины и EEPROM.
 
     ``sw_mode``:
       * ``"toggle"`` — один общий переключатель ``SW_PIN`` на все стрелки
         (как в ArduinoStationBase.ino), пин задаётся ``sw_pin``;
       * ``"per-arrow"`` — у каждой стрелки свой переключатель (``swPin`` в
         свойствах стрелки или свободный пин из пула).
+    ``signal_mode``: ``auto`` / ``arduino`` / ``pcf`` / ``off``.
+    ``allow_empty`` разрешает план без стрелок (для ТЗ SimulEDU).
     """
     if sw_mode not in ("toggle", "per-arrow"):
         raise ArduinoGenError("Неизвестный режим переключателей: %s" % sw_mode)
 
     scheme = normalize_scheme(scheme)
     switches = collect_switches(scheme)
-    if not switches:
+    if not switches and not allow_empty:
         raise ArduinoGenError(
             "В схеме нет стрелок — Arduino-скетч станции генерировать не из чего")
     if len(switches) > MAX_ARROWS:
@@ -218,11 +482,15 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None):
             "eepromState": index * EEPROM_STRIDE + 3,
         })
 
+    signal_plan = plan_signals(scheme, used, signal_mode=signal_mode)
     return {
         "swMode": sw_mode,
         "swPin": common_sw_pin,
+        "signalMode": signal_mode,
+        "signals": signal_plan["signals"],
+        "pcfModules": signal_plan["pcfModules"],
         "arrows": arrows,
-        "warnings": warnings,
+        "warnings": warnings + signal_plan["warnings"],
     }
 
 
@@ -289,14 +557,17 @@ def _process_arrows(plan):
     return lines
 
 
-def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
+def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
     """Возвращает текст Arduino-скетча станции для схемы.
 
     Исключение :class:`ArduinoGenError` — если стрелок нет, пины конфликтуют
     или не хватает доступных пинов.
     """
-    plan = plan_station(scheme, sw_mode=sw_mode, sw_pin=sw_pin)
+    plan = plan_station(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
+                        signal_mode=signal_mode)
     arrows = plan["arrows"]
+    signals = plan["signals"]
+    pcf_modules = plan["pcfModules"]
     count = len(arrows)
     meta = scheme.get("meta") if isinstance(scheme, dict) else None
     title = (meta or {}).get("title") or "без названия"
@@ -307,7 +578,12 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     lines.append(" * Источник: конструктор путевой схемы, схема: %s" % title)
     lines.append(" * Совместим с ArduinoStationBase.ino и stationLib.h/.cpp")
     lines.append(" * из проекта stationProgrammer (протокол программатора DEBUG).")
-    lines.append(" * Стрелок: %d" % count)
+    if signals:
+        lines.append(" * Стрелок: %d, светофоров: %d (%s)" % (
+            count, len(signals),
+            "PCF8574" if pcf_modules else "Arduino-пины"))
+    else:
+        lines.append(" * Стрелок: %d" % count)
     lines.append(" *")
     lines.append(" * Первичная инициализация: задайте KEY = INIT_KEY (350), прошейте")
     lines.append(" * плату — значения arrs[] запишутся в EEPROM; затем верните KEY = 340.")
@@ -316,6 +592,11 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     lines.append("")
     lines.append('#include "stationLib.h"')
     lines.append("#include <EEPROM.h>")
+    if signals:
+        lines.append('#include "LayoutSigns.h"')
+        if pcf_modules:
+            lines.append("#include <Wire.h>")
+            lines.append("#include <Adafruit_PCF8574.h>")
     lines.append("")
     lines.append("// Режимы работы станции")
     lines.append("#define STATION 1")
@@ -333,6 +614,20 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     lines.append("// Пины сервоприводов и переключателей (по схеме)")
     lines.extend(_pin_lines(plan))
     lines.append("")
+    if signals:
+        lines.append("// --- LayoutSigns: светофоры ---")
+        lines.append("// Индексы огней: 0 - красный, 1 - жёлтый, 2 - зелёный, 3 - лунный")
+        lines.append("#define LAMP_RED 0")
+        lines.append("#define LAMP_YELLOW 1")
+        lines.append("#define LAMP_GREEN 2")
+        lines.append("#define LAMP_LUNAR 3")
+        lines.append("")
+        if pcf_modules:
+            lines.append("// PCF8574: I2C-шина A4/A5 (пины 18/19)")
+        else:
+            lines.append("// Пины огней светофоров (Arduino)")
+            lines.extend(_signal_pin_lines(signals))
+        lines.append("")
     lines.append("int work_mode = STATION;")
     lines.append("")
     lines.append("struct arrowInf {")
@@ -356,10 +651,21 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     lines.append("// Объекты стрелок; адреса EEPROM: strPos, trnPos, curPos")
     lines.extend(_arrow_objects(plan))
     lines.append("")
+    if signals:
+        lines.append("// --- Светофоры (LayoutSigns) ---")
+        for module in pcf_modules:
+            lines.append("Adafruit_PCF8574 pcf%d;" % module["index"])
+        if pcf_modules:
+            lines.append("")
+        lines.extend(_signal_objects(signals))
+        lines.append("")
     lines.append("int assocArray[40];")
     lines.append("")
     lines.append("void send(const arrowInf* sheet);")
     lines.append("bool receive(arrowInf* sheet);")
+    if signals:
+        lines.append("void setupSignals();")
+        lines.append("void processSignals();")
     lines.append("")
     lines.append("void setup() {")
     lines.append("    Serial.begin(115200);")
@@ -380,6 +686,8 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     for arrow in arrows:
         lines.append("    ws%d.begin();" % (arrow["index"] + 1))
     lines.append("    makeAssocArray();")
+    if signals:
+        lines.append("    setupSignals();")
     lines.append("}")
     lines.append("")
     lines.append("")
@@ -397,6 +705,8 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     lines.append("            processCommand(cmd);")
     lines.append("        }")
     lines.append("    }")
+    if signals:
+        lines.append("    processSignals();")
     lines.append("}")
     lines.append("")
     lines.append("")
@@ -405,6 +715,17 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     lines.append("}")
     lines.append("")
     lines.append("")
+    if signals:
+        lines.append("void setupSignals() {")
+        lines.extend(_setup_signals(signals, pcf_modules))
+        lines.append("}")
+        lines.append("")
+        lines.append("")
+        lines.append("void processSignals() {")
+        lines.extend(_signal_loop_lines(signals))
+        lines.append("}")
+        lines.append("")
+        lines.append("")
     lines.append("void send(const arrowInf* sheet) {")
     lines.append("  Serial.write((const char*) sheet, sizeArrow);")
     lines.append("}")
@@ -541,15 +862,20 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None):
     return "\n".join(lines) + "\n"
 
 
-def generate(scheme, sw_mode="toggle", sw_pin=None):
+def generate(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
     """Генерирует скетч и возвращает словарь для HTTP-ответа."""
-    plan = plan_station(scheme, sw_mode=sw_mode, sw_pin=sw_pin)
+    plan = plan_station(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
+                        signal_mode=signal_mode)
     scheme = normalize_scheme(scheme)
     title = scheme["meta"].get("title") or "station"
     return {
-        "code": build_sketch(scheme, sw_mode=sw_mode, sw_pin=sw_pin),
+        "code": build_sketch(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
+                             signal_mode=signal_mode),
         "swMode": plan["swMode"],
         "swPin": plan["swPin"],
+        "signalMode": plan["signalMode"],
+        "signals": plan["signals"],
+        "pcfModules": plan["pcfModules"],
         "arrows": plan["arrows"],
         "warnings": plan["warnings"],
         "filename": title + ".ino",

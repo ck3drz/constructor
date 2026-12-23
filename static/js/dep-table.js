@@ -55,7 +55,6 @@ window.Rail = window.Rail || {};
     const headSecond = el('tr');
 
     const nameHead = el('th', 'vhead', 'Наименование');
-    nameHead.rowSpan = 2;
     nameHead.colSpan = 2;
     headTop.appendChild(nameHead);
 
@@ -80,10 +79,8 @@ window.Rail = window.Rail || {};
     thead.appendChild(headTop);
 
     const directionHead = el('th', null, 'Направление');
-    directionHead.rowSpan = 2;
     headSecond.appendChild(directionHead);
     const kindHead = el('th', null, 'Вид маршрута');
-    kindHead.rowSpan = 2;
     headSecond.appendChild(kindHead);
 
     switches.forEach(function (column) {

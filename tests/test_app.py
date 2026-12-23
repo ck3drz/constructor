@@ -21,10 +21,10 @@ os.environ["SCHEME_DB"] = _TMP_DB
 
 sys.path.insert(0, _BASE)
 
-from railway import (arduino_gen, catalog, db, geometry, model, render_svg,  # noqa: E402
-                     reports)
+from railway import (arduino_bundle, arduino_gen, catalog, db, geometry,  # noqa: E402
+                     model, render_svg, reports, simuledu_tz)
 from railway import routes as routes_mod  # noqa: E402
-from railway.demo import demo_scheme  # noqa: E402
+from railway.demo import demo_scheme, mini_test_station  # noqa: E402
 
 
 def setUpModule():
@@ -988,6 +988,86 @@ class ArduinoGenTest(unittest.TestCase):
         with self.assertRaises(arduino_gen.ArduinoGenError):
             arduino_gen.build_sketch(scheme, sw_mode="unknown")
 
+    def test_layout_signs_demo(self):
+        result = arduino_gen.generate(demo_scheme())
+        code = result["code"]
+        self.assertEqual(len(result["signals"]), 10)
+        self.assertEqual([m["address"] for m in result["pcfModules"]],
+                         [0x20, 0x21, 0x22, 0x23])
+        for needle in (
+            '#include "LayoutSigns.h"',
+            "#include <Wire.h>",
+            "#include <Adafruit_PCF8574.h>",
+            "Adafruit_PCF8574 pcf0;",
+            "Svetofor svet1(true);",
+            "void setupSignals()",
+            "void processSignals()",
+            "svet1.set_pcf_pin(0, &pcf0, 0);",
+            "svet1.set(2, LOW);",
+            "svet1.save_as_default();",
+            "    setupSignals();",
+            "    processSignals();",
+        ):
+            self.assertIn(needle, code)
+        self.assertEqual(code.count(".work();"), 10)
+        # 30 огней (10 светофоров по 3) распределены по 4 модулям PCF8574
+        self.assertEqual(len(result["pcfModules"]), 4)
+        lamps = [lamp for s in result["signals"] for lamp in s["lamps"]]
+        self.assertEqual(len(lamps), 30)
+        self.assertEqual(lamps[-1]["module"], 3)
+        self.assertEqual(lamps[-1]["pin"], 5)
+
+    def test_layout_signs_direct_and_lunar(self):
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("switch", 0, 0, number="1"),
+            model.make_element("signal", 0, 0, label="A", aspect="red",
+                               lunar=True, blink=True),
+        ]
+        result = arduino_gen.generate(scheme, signal_mode="arduino")
+        code = result["code"]
+        self.assertEqual(len(result["signals"]), 1)
+        self.assertEqual(result["pcfModules"], [])
+        self.assertIn('#include "LayoutSigns.h"', code)
+        self.assertNotIn("Adafruit_PCF8574", code)
+        self.assertIn("Svetofor svet1(false);", code)
+        self.assertIn("#define SV1_LAMP3_PIN", code)
+        self.assertIn("svet1.set_ard_pin(3, SV1_LAMP3_PIN);", code)
+        self.assertIn("svet1.set(0, LOW);", code)
+        self.assertIn("svet1.set(1, HIGH);", code)
+        self.assertIn("svet1.blink_on(0);", code)
+        self.assertIn("svet1.work();", code)
+
+        lunar_only = model.blank_scheme()
+        lunar_only["elements"] = [
+            model.make_element("switch", 0, 0, number="1"),
+            model.make_element("signal", 0, 0, label="M", aspect="lunar"),
+        ]
+        lunar_result = arduino_gen.generate(lunar_only, signal_mode="arduino")
+        self.assertEqual(lunar_result["signals"][0]["lampCount"], 3)
+        self.assertEqual(lunar_result["signals"][0]["activeLamps"], [2])
+        self.assertIn("svet1.set(2, LOW);", lunar_result["code"])
+
+        off_result = arduino_gen.generate(scheme, signal_mode="off")
+        self.assertEqual(off_result["signals"], [])
+
+        pcf_result = arduino_gen.generate(scheme, signal_mode="pcf")
+        self.assertEqual(len(pcf_result["pcfModules"]), 1)
+        self.assertIn("Svetofor svet1(true);", pcf_result["code"])
+        self.assertIn("svet1.set_pcf_pin(3, &pcf0, 3);", pcf_result["code"])
+
+    def test_layout_signs_off_and_errors(self):
+        off = arduino_gen.generate(demo_scheme(), signal_mode="off")
+        self.assertEqual(off["signals"], [])
+        self.assertEqual(off["pcfModules"], [])
+        self.assertNotIn("LayoutSigns", off["code"])
+        self.assertNotIn("Svetofor", off["code"])
+
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(demo_scheme(), signal_mode="arduino")
+        with self.assertRaises(arduino_gen.ArduinoGenError):
+            arduino_gen.build_sketch(demo_scheme(), signal_mode="unknown")
+
     def test_generation_is_deterministic(self):
         scheme = demo_scheme()
         self.assertEqual(arduino_gen.build_sketch(scheme),
@@ -1010,10 +1090,44 @@ class ArduinoApiTest(unittest.TestCase):
         self.assertEqual(len(data["arrows"]), 10)
         self.assertEqual(data["swMode"], "toggle")
 
+        signals = self.client.post("/api/arduino", json={
+            "scheme": demo_scheme(), "signal_mode": "off",
+        }).get_json()
+        self.assertEqual(signals["signals"], [])
+        self.assertNotIn("LayoutSigns", signals["code"])
+
+        layout = self.client.post("/api/arduino", json={
+            "scheme": demo_scheme(),
+        }).get_json()
+        self.assertEqual(len(layout["signals"]), 10)
+        self.assertIn('#include "LayoutSigns.h"', layout["code"])
+
         empty = self.client.post("/api/arduino",
                                  json={"scheme": model.blank_scheme()})
         self.assertEqual(empty.status_code, 422)
         self.assertIn("error", empty.get_json())
+
+    def test_editor_has_arduino_viewer(self):
+        record = self.client.get("/api/schemes").get_json()["schemes"][0]
+        body = self.client.get(f"/editor/{record['id']}").data.decode("utf-8")
+        for needle in (
+            'id="arduino-dialog"',
+            'id="arduino-code"',
+            'id="arduino-mode"',
+            'id="arduino-signal-mode"',
+            'id="arduino-refresh"',
+            'id="arduino-copy"',
+            'id="arduino-download"',
+            'data-act="view-arduino"',
+        ):
+            self.assertIn(needle, body)
+
+        script_response = self.client.get("/static/js/editor.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("openArduinoDialog", script)
+        self.assertIn("copyArduinoCode", script)
+        self.assertIn("/api/arduino", script)
 
     def test_export_arduino_endpoint(self):
         created = self.client.post("/api/schemes", json={
@@ -1043,6 +1157,341 @@ class ArduinoApiTest(unittest.TestCase):
             self.assertIn("SW_PIN_1", per_arrow.data.decode("utf-8"))
         finally:
             self.client.delete(f"/api/schemes/{scheme_id}")
+
+
+class MiniStationTest(unittest.TestCase):
+    """Тестовая мини-станция: 3 пути, 3 стрелочных перевода, 3 светофора."""
+
+    def test_structure(self):
+        scheme = mini_test_station()
+        elements = scheme["elements"]
+        tracks = [e for e in elements if e["type"] == "track"]
+        switches = [e for e in elements if e["type"] == "switch"]
+        signals = [e for e in elements if e["type"] == "signal"]
+        self.assertEqual(len(tracks), 3)
+        self.assertEqual(len(switches), 3)
+        self.assertEqual(len(signals), 3)
+        self.assertEqual({s["number"] for s in switches},
+                         {"1", "2", "3"})
+        self.assertEqual({s["label"] for s in signals},
+                         {"Н", "Ч1", "Ч2"})
+        self.assertEqual(len([e for e in elements
+                              if e["type"] == "insulation"]), 4)
+        self.assertGreaterEqual(len(scheme["routes"]), 5)
+        issues = reports.validate(scheme)
+        self.assertEqual(
+            [i for i in issues if i["level"] in ("error", "warning")], [])
+
+    def test_generators_on_mini_station(self):
+        scheme = mini_test_station()
+        arduino = arduino_gen.generate(scheme)
+        self.assertEqual(len(arduino["arrows"]), 3)
+        self.assertEqual(len(arduino["signals"]), 3)
+        self.assertEqual(len(arduino["pcfModules"]), 0)
+        self.assertIn("#define ARR_COUNT 3", arduino["code"])
+        self.assertIn("Svetofor svet1(false);", arduino["code"])
+        self.assertEqual(arduino["warnings"], [])
+
+        tz = simuledu_tz.generate(scheme)
+        counts = tz["counts"]
+        self.assertEqual(counts["servos"], 3)
+        self.assertEqual(counts["leds"], 9)
+        self.assertEqual(counts["tracks"], 3)
+        self.assertEqual(counts["routes"], 5)
+        self.assertEqual(counts["pcfModules"], 0)
+        self.assertEqual(tz["warnings"], [])
+        ids = {d["id"] for d in tz["tz"]["devices"]}
+        for expected in ("arduino_1", "servo_1", "led_1_0", "track_1"):
+            self.assertIn(expected, ids)
+
+    def test_api_create_mini_station(self):
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        client = app_module.app.test_client()
+        page = client.get("/schemes").data.decode("utf-8")
+        self.assertIn('id="btn-test-station"', page)
+        script_response = client.get("/static/js/schemes.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("/api/schemes/test", script)
+
+        created = client.post("/api/schemes/test")
+        self.assertEqual(created.status_code, 201)
+        record = created.get_json()
+        scheme_id = record["id"]
+        try:
+            self.assertEqual(record["scheme"]["meta"]["station"],
+                             "Мини-станция")
+            editor = client.get(f"/editor/{scheme_id}")
+            self.assertEqual(editor.status_code, 200)
+            ino = client.get(f"/api/schemes/{scheme_id}/arduino.ino")
+            self.assertEqual(ino.status_code, 200)
+            self.assertIn("ARR_COUNT 3", ino.data.decode("utf-8"))
+            tz = client.get(f"/api/schemes/{scheme_id}/simuledu-tz")
+            self.assertEqual(tz.status_code, 200)
+            data = tz.get_json()
+            self.assertEqual(data["tz"]["counts"]["servos"], 3)
+            self.assertEqual(data["tz"]["counts"]["leds"], 9)
+        finally:
+            client.delete(f"/api/schemes/{scheme_id}")
+
+
+class SimulEduTzTest(unittest.TestCase):
+    """Генератор ТЗ примитивных устройств для агента SimulEDU."""
+
+    def test_demo_tz_primitives(self):
+        result = simuledu_tz.generate(demo_scheme())
+        tz = result["tz"]
+        counts = tz["counts"]
+        self.assertEqual(tz["kind"], "simuledu_primitive_devices_tz")
+        self.assertEqual(counts["devices"], 59)
+        self.assertEqual(counts["servos"], 10)
+        self.assertEqual(counts["leds"], 30)
+        self.assertEqual(counts["toggles"], 1)
+        self.assertEqual(counts["pcfModules"], 4)
+        self.assertEqual(counts["tracks"], 5)
+        self.assertEqual(counts["routes"], 19)
+        self.assertEqual(tz["station"]["station"], "Кузнецово")
+        self.assertNotIn("equipment", tz)
+
+        prim = tz["primitives"]
+        self.assertEqual(len(prim["servos"]), 10)
+        servo = prim["servos"][0]
+        self.assertEqual(servo["id"], "servo_1")
+        self.assertEqual(servo["type"], "servo")
+        self.assertEqual(servo["pin"], 9)
+        self.assertEqual(servo["straightAngle"], 50)
+        self.assertEqual(servo["turningAngle"], 150)
+        self.assertEqual(servo["controller"], "arduino_1")
+        self.assertEqual(prim["toggles"][0]["pin"], 5)
+        self.assertEqual(len(prim["toggles"][0]["controls"]), 10)
+        self.assertEqual([m["address"] for m in prim["pcfModules"]],
+                         ["0x20", "0x21", "0x22", "0x23"])
+
+        self.assertEqual(len(prim["leds"]), 30)
+        led = prim["leds"][0]
+        self.assertEqual(led["type"], "led")
+        self.assertEqual(led["controller"], "pcf0")
+        self.assertEqual(led["pcfPin"], 0)
+        self.assertTrue(led["activeLow"])
+        self.assertIn(led["initialState"], ("on", "off"))
+
+        ids = [d["id"] for d in tz["devices"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        for expected in ("arduino_1", "servo_1", "led_1_0", "pcf0",
+                         "track_1", "insulation_1", "bumper_1"):
+            self.assertIn(expected, ids)
+        idset = set(ids)
+        for route in tz["routes"]:
+            for action in route["actions"]:
+                self.assertIn(action["device"], idset)
+        self.assertTrue(tz["routes"][0]["actions"])
+
+        text = result["text"]
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", text)
+        self.assertIn("СЕРВОПРИВОДЫ СТРЕЛОК (10)", text)
+        self.assertIn("СВЕТОДИОДЫ СВЕТОФОРОВ (30)", text)
+        self.assertIn("ПЕРЕКЛЮЧАТЕЛИ / ВХОДЫ УПРАВЛЕНИЯ", text)
+        self.assertIn("МАРШРУТЫ И ДЕЙСТВИЯ НА ПРИМИТИВНЫХ УСТРОЙСТВАХ (19)",
+                      text)
+        self.assertEqual(tz["warnings"], [])
+        self.assertTrue(result["filename"].endswith(".json"))
+        self.assertIn("platform", tz["excluded"])
+        self.assertIn("text", tz["excluded"])
+
+    def test_empty_or_partial_scheme(self):
+        blank = simuledu_tz.build_tz(model.blank_scheme())
+        self.assertEqual(blank["counts"]["servos"], 0)
+        self.assertEqual(blank["counts"]["leds"], 0)
+        self.assertEqual(blank["counts"]["tracks"], 0)
+        self.assertEqual(blank["counts"]["devices"], 1)  # только контроллер
+        self.assertTrue(blank["warnings"])
+        self.assertIn("ПРЕДУПРЕЖДЕНИЯ", simuledu_tz.to_text(blank))
+
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("track", 0, 0, label="1", len=20),
+            model.make_element("switch", 5, 0, number="1"),
+            model.make_element("signal", 8, 1, label="Н", purpose="входной",
+                               aspect="green", lunar=True),
+            model.make_element("platform", 0, 0, label="Платформа"),
+            model.make_element("text", 0, 0, text="подпись"),
+        ]
+        tz = simuledu_tz.build_tz(scheme)
+        self.assertEqual(tz["counts"]["tracks"], 1)
+        self.assertEqual(tz["counts"]["servos"], 1)
+        self.assertEqual(tz["counts"]["toggles"], 1)
+        self.assertEqual(tz["counts"]["leds"], 4)
+        self.assertEqual(tz["counts"]["pcfModules"], 0)
+        self.assertEqual(tz["counts"]["routes"], 0)
+        self.assertEqual(tz["excluded"]["platform"], 1)
+        self.assertEqual(tz["excluded"]["text"], 1)
+        signal = tz["primitives"]["signalGroups"][0]
+        self.assertEqual(signal["label"], "Н")
+        self.assertEqual(signal["lampCount"], 4)
+        led = tz["primitives"]["leds"][0]
+        self.assertEqual(led["controller"], "arduino_1")
+        self.assertIn("arduinoPin", led)
+
+    def test_only_primitive_equipment_in_scope(self):
+        scheme = model.blank_scheme()
+        scheme["elements"] = [
+            model.make_element("track", 0, 0, label="I"),
+            model.make_element("switch", 0, 0, number="1"),
+            model.make_element("signal", 0, 0, label="Н"),
+            model.make_element("platform", 0, 0),
+            model.make_element("boundary", 0, 0),
+            model.make_element("arrow", 0, 0),
+            model.make_element("text", 0, 0),
+        ]
+        tz = simuledu_tz.build_tz(scheme)
+        self.assertEqual(tz["counts"]["tracks"], 1)
+        self.assertEqual(tz["counts"]["servos"], 1)
+        self.assertEqual(tz["counts"]["leds"], 3)
+        types = {d["type"] for d in tz["devices"]}
+        self.assertTrue(types <= set(simuledu_tz.PRIMITIVE_TYPES))
+        self.assertNotIn("platform", types)
+        self.assertNotIn("boundary", types)
+        self.assertNotIn("arrow", types)
+        self.assertNotIn("text", types)
+        self.assertNotIn("platform", tz["scope"]["include"])
+        self.assertIn("platform", tz["scope"]["exclude"])
+
+
+class SimulEduTzApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        cls.client = app_module.app.test_client()
+
+    def test_post_tz_endpoint(self):
+        response = self.client.post("/api/simuledu-tz",
+                                    json={"scheme": demo_scheme()})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertIn("tz", data)
+        self.assertEqual(data["tz"]["counts"]["servos"], 10)
+        self.assertEqual(data["tz"]["counts"]["leds"], 30)
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", data["text"])
+
+        text_response = self.client.post("/api/simuledu-tz",
+                                         json={"scheme": demo_scheme(),
+                                               "format": "text"})
+        self.assertEqual(text_response.status_code, 200)
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА",
+                      text_response.data.decode("utf-8"))
+
+    def test_scheme_tz_endpoint(self):
+        record = self.client.get("/api/schemes").get_json()["schemes"][0]
+        scheme_id = record["id"]
+        response = self.client.get(f"/api/schemes/{scheme_id}/simuledu-tz")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["tz"]["counts"]["tracks"],
+                         len(data["tz"]["primitives"]["tracks"]))
+        self.assertEqual(data["tz"]["counts"]["servos"],
+                         len(data["tz"]["primitives"]["servos"]))
+
+        download = self.client.get(
+            f"/api/schemes/{scheme_id}/simuledu-tz?download=1")
+        self.assertEqual(download.status_code, 200)
+        disposition = download.headers["Content-Disposition"]
+        self.assertIn("attachment", disposition)
+        self.assertTrue(disposition.isascii())
+        payload = json.loads(download.data.decode("utf-8"))
+        self.assertIn("primitives", payload)
+
+        text = self.client.get(
+            f"/api/schemes/{scheme_id}/simuledu-tz?format=text")
+        self.assertEqual(text.status_code, 200)
+        self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", text.data.decode("utf-8"))
+
+    def test_editor_has_simuledu_viewer(self):
+        record = self.client.get("/api/schemes").get_json()["schemes"][0]
+        body = self.client.get(f"/editor/{record['id']}").data.decode("utf-8")
+        for needle in (
+            'id="simuledu-dialog"',
+            'id="simuledu-code"',
+            'id="simuledu-copy"',
+            'id="simuledu-download"',
+            'id="simuledu-download-text"',
+            'data-act="view-simuledu-tz"',
+            'data-act="export-simuledu-tz"',
+        ):
+            self.assertIn(needle, body)
+
+        script_response = self.client.get("/static/js/editor.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("openSimuleduDialog", script)
+        self.assertIn("/api/simuledu-tz", script)
+
+
+class ArduinoBundleTest(unittest.TestCase):
+    """ZIP-комплект: скетч станции + библиотеки Arduino."""
+
+    def test_bundle_contains_sketch_and_libraries(self):
+        import io
+        import zipfile
+        bundle = arduino_bundle.build_bundle(mini_test_station())
+        with zipfile.ZipFile(io.BytesIO(bundle["bytes"])) as archive:
+            names = set(archive.namelist())
+            root = bundle["root"]
+            for expected in (
+                root + "/README.txt",
+                root + "/station/station.ino",
+                root + "/station/stationLib.h",
+                root + "/station/stationLib.cpp",
+                root + "/libraries/stationLib/stationLib.h",
+                root + "/libraries/LayoutSigns/LayoutSigns.h",
+                root + "/libraries/LayoutSigns/LayoutSigns.cpp",
+                root + "/libraries/Adafruit_PCF8574/Adafruit_PCF8574.h",
+                root + "/libraries/Adafruit_PCF8574/Adafruit_PCF8574.cpp",
+                root + "/libraries/Adafruit_BusIO/Adafruit_I2CDevice.h",
+                root + "/libraries/Adafruit_BusIO/Adafruit_BusIO_Register.h",
+            ):
+                self.assertIn(expected, names)
+            sketch = archive.read(root + "/station/station.ino").decode("utf-8")
+            self.assertIn("ARR_COUNT 3", sketch)
+            self.assertIn('#include "stationLib.h"', sketch)
+            readme = archive.read(root + "/README.txt").decode("utf-8")
+            self.assertIn("libraries", readme)
+            self.assertIn("stationLib", readme)
+
+    def test_zip_endpoints_and_ui(self):
+        import io
+        import zipfile
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        client = app_module.app.test_client()
+
+        posted = client.post("/api/arduino.zip",
+                             json={"scheme": mini_test_station()})
+        self.assertEqual(posted.status_code, 200)
+        self.assertIn("application/zip", posted.headers["Content-Type"])
+        self.assertIn("attachment", posted.headers["Content-Disposition"])
+        with zipfile.ZipFile(io.BytesIO(posted.data)) as archive:
+            names = archive.namelist()
+            self.assertTrue(any(n.endswith("/station/station.ino")
+                                for n in names))
+            self.assertTrue(any("/libraries/LayoutSigns/LayoutSigns.h" in n
+                                for n in names))
+
+        record = client.get("/api/schemes").get_json()["schemes"][0]
+        fetched = client.get(f"/api/schemes/{record['id']}/arduino.zip")
+        self.assertEqual(fetched.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(fetched.data)) as archive:
+            self.assertTrue(any(n.endswith(".ino") for n in archive.namelist()))
+
+        body = client.get(f"/editor/{record['id']}").data.decode("utf-8")
+        self.assertIn('data-act="export-arduino-zip"', body)
+        self.assertIn('id="arduino-download-zip"', body)
+        script_response = client.get("/static/js/editor.js")
+        script = script_response.data.decode("utf-8")
+        script_response.close()
+        self.assertIn("downloadArduinoZip", script)
+        self.assertIn("/api/arduino.zip", script)
 
 
 if __name__ == "__main__":

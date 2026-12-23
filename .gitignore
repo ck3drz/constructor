@@ -6,3 +6,12 @@ instance/
 .tmp/
 .idea/
 .vscode/
+.multitool/
+
+# Rust / Tauri build artifacts
+rust/target/
+rust/src-tauri/target/
+rust/src-tauri/gen/schemas/
+rust/parity-*/
+rust/station-rust-*/
+rust/svg-*/

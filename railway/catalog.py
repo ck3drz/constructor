@@ -210,6 +210,7 @@ ELEMENT_TYPES = [
             prop("lunar", "Лунно-белый огонь", "bool", False),
             prop("labelSide", "Литер", "select", "left",
                  options=sel([("left", "Слева"), ("right", "Справа")], "left")),
+            prop("blink", "Мигание (LayoutSigns)", "bool", False),
         ],
     },
     {
