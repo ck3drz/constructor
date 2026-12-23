@@ -1,9 +1,79 @@
-use std::net::TcpStream;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
 use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+#[cfg(windows)]
+mod win_job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    pub struct JobHandle(HANDLE);
+
+    // The handle is a kernel object and is only used by the owning guard.
+    unsafe impl Send for JobHandle {}
+
+    impl Drop for JobHandle {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    pub fn attach(child: &Child) -> Option<JobHandle> {
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            let process = child.as_raw_handle() as HANDLE;
+            if AssignProcessToJobObject(job, process) == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(JobHandle(job))
+        }
+    }
+}
+
+#[cfg(windows)]
+use win_job::JobHandle;
+#[cfg(not(windows))]
+type JobHandle = ();
+
+fn attach_job(_child: &Child) -> Option<JobHandle> {
+    #[cfg(windows)]
+    {
+        win_job::attach(_child)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
 
 fn server_exe() -> PathBuf {
     if let Ok(path) = std::env::var("STATION_SERVER_EXE") {
@@ -46,7 +116,7 @@ fn webview_data_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("webview2")
 }
 
-fn start_server(port: u16) -> Option<Child> {
+fn start_server(port: u16) -> Option<ServerGuard> {
     let exe = server_exe();
     if !exe.exists() {
         eprintln!("Rust-сервер не найден: {}", exe.display());
@@ -73,13 +143,52 @@ fn start_server(port: u16) -> Option<Child> {
             }
         }
     }
-    cmd.spawn().ok()
+    let child = cmd.spawn().ok()?;
+    let job = attach_job(&child);
+    Some(ServerGuard {
+        child: Some(child),
+        job,
+    })
 }
 
-fn wait_server(port: u16) -> bool {
-    for _ in 0..60 {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+fn free_port() -> u16 {
+    TcpListener::bind(("127.0.0.1", 0))
+        .ok()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|addr| addr.port())
+        .unwrap_or(8080)
+}
+
+fn server_ready(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let request = format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    let Ok(n) = stream.read(&mut buf) else {
+        return false;
+    };
+    let response = String::from_utf8_lossy(&buf[..n]);
+    matches!(response.lines().next(), Some(line) if line.contains(" 200 "))
+}
+
+fn wait_server(port: u16, child: &mut Option<Child>) -> bool {
+    for _ in 0..75 {
+        if server_ready(port) {
             return true;
+        }
+        if let Some(proc) = child.as_mut() {
+            if matches!(proc.try_wait(), Ok(Some(_))) {
+                return false;
+            }
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -88,6 +197,7 @@ fn wait_server(port: u16) -> bool {
 
 struct ServerGuard {
     child: Option<Child>,
+    job: Option<JobHandle>,
 }
 
 impl ServerGuard {
@@ -96,6 +206,7 @@ impl ServerGuard {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.job.take();
     }
 }
 
@@ -107,11 +218,18 @@ impl Drop for ServerGuard {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let port: u16 = 8080;
-    let mut server = ServerGuard {
-        child: start_server(port),
+    let port = std::env::var("STATION_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or_else(free_port);
+    let mut server = start_server(port);
+    let ready = match server.as_mut() {
+        Some(guard) => wait_server(port, &mut guard.child),
+        None => false,
     };
-    let _ready = wait_server(port);
+    if !ready {
+        eprintln!("Rust-сервер не ответил на порту {port}");
+    }
     let url = format!("http://127.0.0.1:{port}/");
     let data_dir = default_data_dir();
     let webview_dir = webview_data_dir(&data_dir);
@@ -122,20 +240,24 @@ pub fn run() {
 
     let result = tauri::Builder::default()
         .setup(move |app| {
-            WebviewWindowBuilder::new(
-                app,
-                "main",
-                WebviewUrl::External(url.parse().expect("URL Rust-сервера")),
-            )
-            .title("Конструктор путевых схем")
-            .inner_size(1400.0, 900.0)
-            .data_directory(webview_dir.clone())
-            .build()?;
+            let target = if ready {
+                WebviewUrl::External(url.parse().expect("URL Rust-сервера"))
+            } else {
+                WebviewUrl::App(PathBuf::from("tauri-error.html"))
+            };
+            WebviewWindowBuilder::new(app, "main", target)
+                .title("Конструктор путевых схем")
+                .inner_size(1400.0, 900.0)
+                .min_inner_size(1024.0, 700.0)
+                .data_directory(webview_dir.clone())
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!());
 
-    server.stop();
+    if let Some(mut guard) = server.take() {
+        guard.stop();
+    }
     if let Err(e) = result {
         eprintln!("Ошибка запуска Tauri-приложения: {e}");
         std::process::exit(1);
