@@ -1,8 +1,12 @@
 # Конструктор путевой схемы железнодорожной станции
 
-Веб-приложение на **Flask + SVG**: рисует и редактирует путевую схему станции
-(схематический план путевого развития) прямо в браузере, хранит схемы в SQLite,
-проверяет путевое развитие и выгружает готовый чертёж.
+Десктопное приложение на **Rust + Tauri** с локальным HTTP-сервером (axum) и
+интерфейсом **SVG/JavaScript**: рисует и редактирует путевую схему станции
+(схематический план путевого развития), хранит схемы в SQLite, проверяет
+путевое развитие и выгружает готовый чертёж.
+
+В репозитории также сохранён исходный Python-эталон на Flask: он используется
+для сравнения паритета и части тестов.
 
 ![Путевая схема станции](docs/scheme.png)
 
@@ -87,8 +91,58 @@
 
 ## Быстрый старт
 
+### Tauri-приложение (основной вариант, Windows)
+
+Требуются Rust/Cargo и WebView2 Runtime (в Windows 10/11 обычно уже установлен).
+
 ```powershell
-# 1. Зависимости (Flask)
+# Сборка Rust-сервера
+cd rust
+cargo build
+
+# Сборка Tauri-оболочки (копирует сервер, static и templates в ресурсы)
+cd src-tauri
+cargo build
+
+# Запуск
+cd target\debug
+.\station-scheme-desktop.exe
+```
+
+Переменные окружения для запуска не нужны: Tauri-оболочка сама:
+
+* выбирает свободный локальный порт (переопределяется через `STATION_PORT`);
+* запускает дочерний `station-scheme.exe` и ждёт ответа `GET /health`;
+* хранит базу `schemes.db` и каталог WebView2 `webview2` рядом с
+  `station-scheme-desktop.exe` (переопределяется через `STATION_DATA_DIR`);
+* при закрытии или аварийном завершении приложения завершает дочерний сервер
+  через Windows Job Object;
+* при ошибке запуска сервера открывает страницу `static/tauri-error.html`.
+
+Минимальный размер окна — `1024×700`.
+
+### Rust-сервер отдельно
+
+```powershell
+cd rust
+cargo run
+```
+
+Сервер поднимется на <http://127.0.0.1:8080/>. Порт задаётся переменной
+окружения `PORT`, путь к базе — `SCHEME_DB` (по умолчанию `schemes.db` рядом
+с `station-scheme.exe`). При первом запуске в пустую базу автоматически
+загружается демонстрационная схема станции «Кузнецово».
+
+Переменные окружения Rust-сервера: `PORT`, `SCHEME_DB`, `STATIC_DIR`,
+`TEMPLATES_DIR`, `ARDUINO_LIBS_DIR`.
+
+Переменные окружения Tauri-оболочки: `STATION_PORT`, `STATION_DATA_DIR`,
+`STATION_WEBVIEW_DIR`, `WEBVIEW2_USER_DATA_FOLDER`, `STATION_SERVER_EXE`.
+
+### Python-эталон (Flask)
+
+```powershell
+# 1. Зависимости
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
@@ -96,17 +150,9 @@ python -m venv .venv
 .venv\Scripts\python.exe app.py
 ```
 
-Откройте <http://127.0.0.1:5000/> — при первом запуске в базу автоматически
-загрузится демонстрационная схема промежуточной станции (два главных пути,
-два станционных, подъездной путь, 10 стрелок, 10 светофоров).
-
-На Windows можно просто запустить `start.bat`.
-
+Откройте <http://127.0.0.1:5000/>. На Windows можно запустить `start.bat`.
 Параметры запуска: `--host`, `--port`, `--debug`, `--no-seed`.
 Путь к базе задаётся переменной окружения `SCHEME_DB`.
-
-> Если в каталоге проекта уже есть `.venv` с установленным Flask (он не хранится
-> в git — см. `.gitignore`), можно сразу выполнить `.venv\Scripts\python.exe app.py`.
 
 ## Как пользоваться
 
@@ -151,35 +197,94 @@ python -m venv .venv
 ## Структура проекта
 
 ```
-app.py                  Flask-приложение: страницы, REST API, экспорт
-railway/
-  catalog.py            каталог элементов — единый источник истины для сервера и клиента
-  geometry.py           порты привязки, осевые линии, габариты элементов
-  routes.py             граф путей, привязка светофоров, трассировка маршрутов,
-                        враждебность, таблица зависимости
-  model.py              нормализация и валидация JSON схемы
-  db.py                 хранилище схем на SQLite
-  render_svg.py         серверный рендерер схемы в SVG
-  reports.py            проверка схемы и ведомости
-  arduino_gen.py        генератор Arduino-скетча станции (stationLib/stationProgrammer)
-  demo.py               демонстрационная схема станции
-templates/              Jinja-шаблоны: редактор, список, таблицы, печать, ошибки
-static/css/app.css      оформление интерфейса
-static/js/geometry.js   геометрия на клиенте (зеркало railway/geometry.py)
-static/js/render.js     отрисовка элементов в SVG (зеркало railway/render_svg.py)
-static/js/editor.js     редактор: состояние, привязки, маршруты, панели, экспорт
-static/js/tables.js     страница таблиц зависимостей с редактированием
-static/js/schemes.js    страница списка схем
-tests/test_app.py       тесты (unittest): API, геометрия, трассировка, рендер
+app.py                          исходный Flask-эталон: страницы, REST API, экспорт
+start.bat                       запуск Python-эталона на Windows
+requirements.txt                зависимости Python-эталона
+
+railway/                        Python-ядро (эталон паритета)
+  catalog.py                    каталог элементов
+  geometry.py                   порты, осевые линии, габариты
+  routes.py                     граф путей, маршруты, участки, таблица зависимостей
+  model.py                      нормализация и валидация JSON схемы
+  db.py                         хранилище схем на SQLite
+  render_svg.py                 серверный рендерер SVG
+  reports.py                    проверка схемы и ведомости
+  arduino_gen.py                генератор Arduino-скетча
+  arduino_bundle.py             упаковка ZIP с библиотеками Arduino
+  simuledu_tz.py                ТЗ для SimulEDU
+  demo.py                       демонстрационная схема «Кузнецово»
+  arduino_libs/                 stationLib, LayoutSigns, Adafruit_PCF8574, Adafruit_BusIO
+
+rust/                           Rust-сервер (crate station-scheme)
+  Cargo.toml, Cargo.lock
+  build.rs
+  data/
+    catalog.json                каталог элементов (встраивается в бинарь)
+    demo_scheme.json            демо-схема «Кузнецово»
+    mini_station.json           тестовая мини-станция 3/3/3
+  src/
+    main.rs                     HTTP-сервер axum: страницы, API, экспорт
+    lib.rs                      экспорт модулей крейта
+    catalog.rs                  каталог элементов
+    geometry.rs                 геометрия портов и элементов
+    routes.rs                   граф путей, маршруты, участки, ведомости
+    model.rs                    нормализация схемы
+    db.rs                       SQLite через winsqlite3.dll
+    render_svg.rs               серверный рендер SVG
+    reports.rs                  проверка и отчёты
+    arduino_gen.rs              генератор Arduino-скетча
+    arduino_bundle.rs           ZIP-комплект Arduino
+    simuledu_tz.rs              ТЗ для SimulEDU
+    demo.rs                     демо-схема и мини-станция
+    jsonutil.rs                 вспомогательные JSON-функции
+  tests/
+    core.rs                     тесты ядра
+    smoke.rs                    HTTP/шаблонные smoke-тесты
+    api_check.py                HTTP-проверка запущенного сервера
+    parity.py                   паритет с Python на мини-станции
+    parity_demo.py              паритет с Python на «Кузнецово»
+
+  src-tauri/                    Tauri-оболочка station-scheme-desktop
+    Cargo.toml, Cargo.lock
+    build.rs                    пересборка ресурсов при изменении static/templates
+    tauri.conf.json             конфигурация Tauri 2
+    icons/icon.ico
+    src/main.rs                 точка входа
+    src/lib.rs                  запуск сервера, Job Object, порт, WebView2
+
+static/                         общий фронтенд для Rust-сервера и Python-эталона
+  css/app.css
+  js/geometry.js                геометрия на клиенте
+  js/render.js                  отрисовка SVG на клиенте
+  js/editor.js                  редактор схемы
+  js/dep-table.js               таблица зависимостей маршрутов
+  js/tables.js                  страница таблиц
+  js/schemes.js                 список схем
+  tauri-error.html              страница ошибки Tauri-оболочки
+
+templates/                      Jinja-шаблоны: base, editor, schemes, tables, print, error
+tests/test_app.py               Python-тесты (unittest)
+docs/                           рисунки для README
 ```
 
-Панель свойств, палитра и подсказки строятся из `GET /api/catalog`, поэтому
-Python и JavaScript не дублируют описание элементов.
+В `.gitignore` исключены `rust/target/`, `rust/src-tauri/target/`,
+`rust/src-tauri/gen/schemas/`, временные каталоги проверок `rust/parity-*`,
+`rust/station-rust-*`, `rust/svg-*`, а также `.venv/`, `instance/`, `.tmp/`,
+`.multitool/` и `*.db`.
+
+Панель свойств, палитра и подсказки строятся из `GET /api/catalog`; Rust-сервер
+отдаёт тот же каталог из `rust/data/catalog.json`, поэтому Python, Rust и
+JavaScript используют единое описание элементов.
 
 ## REST API
 
+Rust-сервер реализует тот же набор маршрутов, что и Python-эталон.
+Дополнительный маршрут `/health` используется Tauri-оболочкой для проверки
+готовности сервера.
+
 | Метод | Путь | Назначение |
 |---|---|---|
+| `GET` | `/health` | проверка готовности Rust-сервера (`{"status":"ok","schemes":N}`) |
 | `GET` | `/api/catalog` | каталог элементов, полей схемы и полей маршрута |
 | `GET` | `/api/schemes` | список схем |
 | `POST` | `/api/schemes` | создать схему (`{"scheme": {...}}` или пусто) |
@@ -448,30 +553,55 @@ LayoutSigns рассчитана на общий плюс светофоров (
 
 ## Тесты
 
+Rust-ядро и сервер:
+
+```powershell
+cd rust
+cargo test
+```
+
+`tests/core.rs` (8 тестов) и `tests/smoke.rs` (5 тестов) — всего **13 tests**.
+Дополнительные проверки запускают собранный `rust\target\debug\station-scheme.exe`:
+
+```powershell
+.venv\Scripts\python.exe rust\tests\api_check.py
+.venv\Scripts\python.exe rust\tests\parity.py
+.venv\Scripts\python.exe rust\tests\parity_demo.py
+```
+
+Python-эталон:
+
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -t . -v
 ```
 
-Тесты проверяют каталог и нормализацию данных, геометрию портов и разрезку
+Python-тесты проверяют каталог и нормализацию данных, геометрию портов и разрезку
 путей в местах врезки стрелок, отсутствие непредусмотренных пересечений и
-висячих концов в демонстрационной схеме, корректность SVG, **разбиение путей
-на участки** (каждое ребро ровно в одном участке, стрелка и светофор относятся
-ровно к одному участку, изостык разрезает путь), **трассировку маршрутов**
-(трасса начинается у своего светофора, кончается у целевого, лежит на путях,
-цепочка участков связна, враждебность симметрична и обоснована),
-**построение маршрута по цепочке участков** (совпадает с автоматическим,
-ошибки на несвязной цепочке), все ветки REST API и заголовки выгрузки файлов.
+висячих концов в демонстрационной схеме, корректность SVG, разбиение путей на
+участки, трассировку маршрутов, построение маршрута по цепочке участков, все
+ветки REST API и заголовки выгрузки файлов. Rust-тесты проверяют то же ядро и
+HTTP-слой, а `parity*.py` сравнивают ответы Rust-сервера с Python-эталоном
+(мини-станция и демо-схема «Кузнецово»).
 
 ## Замечания по реализации
 
-* Геометрия и правила отрисовки продублированы в Python и JavaScript
-  (`railway/geometry.py` ↔ `static/js/geometry.js`,
-  `railway/render_svg.py` ↔ `static/js/render.js`). Расхождение верстки
-  проверяется тестом `tests` и сборкой SVG из Node.
-* Форма элементов задаётся один раз в `railway/geometry.py`
-  (`branch_points`, `position_dash`) и используется и рендерером, и графом
-  путевого развития — поэтому трасса маршрута всегда совпадает с рисунком.
+* Основное приложение — **Rust-сервер + Tauri-оболочка**; Python-версия
+  сохранена как эталон паритета (`railway/`, `app.py`).
+* Геометрия и правила отрисовки синхронизированы между Python, JavaScript и Rust
+  (`railway/geometry.py`, `static/js/geometry.js`, `rust/src/geometry.rs`;
+  `railway/render_svg.py`, `static/js/render.js`, `rust/src/render_svg.rs`).
+  Расхождение проверяется паритетными тестами `rust/tests/parity*.py`.
+* Общие шаблоны и статика лежат в `templates/` и `static/` и используются обоими
+  серверами. Rust-сервер подключает их из ресурсов рядом с exe, из `resources/`
+  или из рабочего дерева (для debug-сборки).
+* Форма элементов задаётся в `railway/geometry.py` (`branch_points`,
+  `position_dash`) и зеркалируется в `rust/src/geometry.rs`; трасса маршрута
+  всегда совпадает с рисунком.
 * Штриховка, масштаб и толщины линий заданы в «эталонных» пикселях
-  при стороне клетки `GRID = 24` (см. `railway/catalog.py`).
-* Схему можно расширять: новый тип элемента = запись в `ELEMENT_TYPES`
-  плюс функция отрисовки в `render_svg.py` и `render.js`.
+  при стороне клетки `GRID = 24` (`railway/catalog.py`, `rust/data/catalog.json`).
+* Схему можно расширять: новый тип элемента = запись в каталоге
+  (`railway/catalog.py`, `rust/data/catalog.json`) плюс отрисовка в
+  `render_svg.py`, `rust/src/render_svg.rs` и `static/js/render.js`.
+* Tauri-оболочка запускает сервер на свободном порту, хранит `schemes.db` и
+  `webview2` рядом с `station-scheme-desktop.exe` и завершает дочерний сервер
+  через Windows Job Object.
