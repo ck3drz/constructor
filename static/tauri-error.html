@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Конструктор путевых схем — ошибка запуска</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #f4f7fb;
+      color: #10202e;
+      font: 15px/1.5 "Segoe UI", Arial, sans-serif;
+    }
+    main {
+      max-width: 620px;
+      margin: 24px;
+      padding: 28px 32px;
+      background: #fff;
+      border: 1px solid #d9e3ee;
+      border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(16, 32, 46, .08);
+    }
+    h1 { margin: 0 0 12px; font-size: 22px; }
+    p { margin: 0 0 10px; }
+    code {
+      display: block;
+      margin-top: 14px;
+      padding: 10px 12px;
+      background: #f1f5f9;
+      border-radius: 6px;
+      white-space: pre-wrap;
+      font: 12px/1.45 Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Не удалось запустить локальный сервер</h1>
+  <p>Приложение не смогло дождаться готовности Rust-сервера.</p>
+  <p>Закройте окно и запустите приложение ещё раз. Если ошибка повторяется, проверьте,
+     что файл <b>station-scheme.exe</b> находится рядом с приложением или в папке ресурсов,
+     а каталог приложения доступен для записи.</p>
+  <code>Ожидался ответ GET /health со статусом 200.</code>
+</main>
+</body>
+</html>
