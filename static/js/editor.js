@@ -1834,7 +1834,7 @@
 
   function openTables() {
     ensureSaved().then(function () {
-      window.open('/tables/' + state.schemeId, '_blank');
+      window.location.href = '/tables/' + state.schemeId;
     });
   }
 

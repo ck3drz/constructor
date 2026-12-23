@@ -1,0 +1,442 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Мини-станция для теста (3 пути, 3 стрелки, 3 светофора)",
+    "station": "Мини-станция",
+    "code": "",
+    "scale": 5.0,
+    "author": "Тестовая схема",
+    "notes": "Три пути (I, 2, 3), три стрелочных перевода (1–3), три светофора (Н, Ч1, Ч2)."
+  },
+  "view": {
+    "grid": true,
+    "x": 0.0,
+    "y": 0.0,
+    "zoom": 1.0
+  },
+  "elements": [
+    {
+      "id": "8df703b753",
+      "type": "track",
+      "x": -4.0,
+      "y": 0.0,
+      "len": 48,
+      "kind": "main",
+      "label": "I",
+      "labelPos": "above",
+      "dashed": false
+    },
+    {
+      "id": "64dd8cc98b",
+      "type": "track",
+      "x": 12.0,
+      "y": 2.0,
+      "len": 32,
+      "kind": "station",
+      "label": "2",
+      "labelPos": "above",
+      "dashed": false
+    },
+    {
+      "id": "372c4632b5",
+      "type": "track",
+      "x": 18.0,
+      "y": 4.0,
+      "len": 26,
+      "kind": "station",
+      "label": "3",
+      "labelPos": "below",
+      "dashed": false
+    },
+    {
+      "id": "08916e8c5a",
+      "type": "switch",
+      "x": 6.0,
+      "y": 0.0,
+      "number": "1",
+      "hand": "right",
+      "branch": "down",
+      "pos": "plus",
+      "len": 6,
+      "rise": 2,
+      "mark": "1/9",
+      "kind": "ordinary",
+      "labelPos": "above",
+      "servoPin": 0,
+      "swPin": 0,
+      "strAngle": 50,
+      "trnAngle": 150
+    },
+    {
+      "id": "ecfb6d7248",
+      "type": "switch",
+      "x": 12.0,
+      "y": 2.0,
+      "number": "2",
+      "hand": "right",
+      "branch": "down",
+      "pos": "plus",
+      "len": 6,
+      "rise": 2,
+      "mark": "1/9",
+      "kind": "ordinary",
+      "labelPos": "above",
+      "servoPin": 0,
+      "swPin": 0,
+      "strAngle": 50,
+      "trnAngle": 150
+    },
+    {
+      "id": "4c6bcfc212",
+      "type": "switch",
+      "x": 38.0,
+      "y": 2.0,
+      "number": "3",
+      "hand": "left",
+      "branch": "up",
+      "pos": "plus",
+      "len": 6,
+      "rise": 2,
+      "mark": "1/9",
+      "kind": "ordinary",
+      "labelPos": "above",
+      "servoPin": 0,
+      "swPin": 0,
+      "strAngle": 50,
+      "trnAngle": 150
+    },
+    {
+      "id": "965d241c22",
+      "type": "signal",
+      "x": -2.0,
+      "y": 0.0,
+      "label": "Н",
+      "purpose": "входной",
+      "kind": "mast",
+      "face": "right",
+      "track": "",
+      "aspect": "green",
+      "side": "up",
+      "lunar": false,
+      "labelSide": "left",
+      "blink": false
+    },
+    {
+      "id": "184200c839",
+      "type": "signal",
+      "x": 42.0,
+      "y": 0.0,
+      "label": "Ч1",
+      "purpose": "выходной",
+      "kind": "mast",
+      "face": "right",
+      "track": "",
+      "aspect": "red",
+      "side": "up",
+      "lunar": false,
+      "labelSide": "right",
+      "blink": false
+    },
+    {
+      "id": "2fde774ab8",
+      "type": "signal",
+      "x": 42.0,
+      "y": 2.0,
+      "label": "Ч2",
+      "purpose": "выходной",
+      "kind": "mast",
+      "face": "right",
+      "track": "",
+      "aspect": "red",
+      "side": "up",
+      "lunar": false,
+      "labelSide": "right",
+      "blink": false
+    },
+    {
+      "id": "cc7eb85b7c",
+      "type": "insulation",
+      "x": -4.0,
+      "y": 0.0,
+      "label": ""
+    },
+    {
+      "id": "fdfa96ec5a",
+      "type": "insulation",
+      "x": 44.0,
+      "y": 0.0,
+      "label": ""
+    },
+    {
+      "id": "a2a1baeed3",
+      "type": "insulation",
+      "x": 44.0,
+      "y": 2.0,
+      "label": ""
+    },
+    {
+      "id": "888971e54b",
+      "type": "insulation",
+      "x": 44.0,
+      "y": 4.0,
+      "label": ""
+    }
+  ],
+  "routes": [
+    {
+      "id": "c3b288b36a",
+      "number": "1",
+      "name": "Отправление с пути 2 на перегон",
+      "kind": "train",
+      "type": "departure",
+      "signal": "2fde774ab8",
+      "signalLabel": "Ч2",
+      "aspect": "red",
+      "direction": "even",
+      "fromTrack": "2",
+      "toTrack": "2",
+      "toSignal": "",
+      "switches": [],
+      "sections": [
+        "2|42.0,2.0;44.0,2.0|43.0,2.0"
+      ],
+      "hostile": [],
+      "note": "",
+      "auto": true,
+      "length": 2.0,
+      "path": [
+        [
+          42.0,
+          2.0
+        ],
+        [
+          44.0,
+          2.0
+        ]
+      ]
+    },
+    {
+      "id": "00168d7aba",
+      "number": "2",
+      "name": "Приём на путь 2",
+      "kind": "train",
+      "type": "receive",
+      "signal": "965d241c22",
+      "signalLabel": "Н",
+      "aspect": "green",
+      "direction": "even",
+      "fromTrack": "I",
+      "toTrack": "2",
+      "toSignal": "2fde774ab8",
+      "switches": [
+        {
+          "id": "08916e8c5a",
+          "pos": "minus",
+          "number": "1"
+        },
+        {
+          "id": "ecfb6d7248",
+          "pos": "plus",
+          "number": "2"
+        },
+        {
+          "id": "4c6bcfc212",
+          "pos": "plus",
+          "number": "3"
+        }
+      ],
+      "sections": [
+        "I|-2.0,0.0;12.0,0.0;12.0,2.0|6.67,0.33",
+        "2|12.0,2.0;18.0,2.0|15.0,2.0",
+        "2|18.0,2.0;32.0,2.0|25.0,2.0",
+        "2|32.0,0.0;32.0,2.0;42.0,2.0|36.25,1.75"
+      ],
+      "hostile": [
+        "eb5bb9256e",
+        "ed5242d69b"
+      ],
+      "note": "",
+      "auto": true,
+      "length": 44.32,
+      "path": [
+        [
+          -2.0,
+          0.0
+        ],
+        [
+          6.0,
+          0.0
+        ],
+        [
+          12.0,
+          2.0
+        ],
+        [
+          18.0,
+          2.0
+        ],
+        [
+          32.0,
+          2.0
+        ],
+        [
+          38.0,
+          2.0
+        ],
+        [
+          42.0,
+          2.0
+        ]
+      ]
+    },
+    {
+      "id": "eb5bb9256e",
+      "number": "3",
+      "name": "Приём на путь 3",
+      "kind": "train",
+      "type": "receive",
+      "signal": "965d241c22",
+      "signalLabel": "Н",
+      "aspect": "green",
+      "direction": "even",
+      "fromTrack": "I",
+      "toTrack": "3",
+      "toSignal": "",
+      "switches": [
+        {
+          "id": "08916e8c5a",
+          "pos": "minus",
+          "number": "1"
+        },
+        {
+          "id": "ecfb6d7248",
+          "pos": "minus",
+          "number": "2"
+        }
+      ],
+      "sections": [
+        "I|-2.0,0.0;12.0,0.0;12.0,2.0|6.67,0.33",
+        "—|12.0,2.0;18.0,4.0|15.0,3.0",
+        "3|18.0,4.0;44.0,4.0|31.0,4.0"
+      ],
+      "hostile": [
+        "00168d7aba",
+        "ed5242d69b"
+      ],
+      "note": "",
+      "auto": true,
+      "length": 46.65,
+      "path": [
+        [
+          -2.0,
+          0.0
+        ],
+        [
+          6.0,
+          0.0
+        ],
+        [
+          12.0,
+          2.0
+        ],
+        [
+          18.0,
+          4.0
+        ],
+        [
+          44.0,
+          4.0
+        ]
+      ]
+    },
+    {
+      "id": "ed5242d69b",
+      "number": "4",
+      "name": "Приём на путь I",
+      "kind": "train",
+      "type": "receive",
+      "signal": "965d241c22",
+      "signalLabel": "Н",
+      "aspect": "green",
+      "direction": "even",
+      "fromTrack": "I",
+      "toTrack": "I",
+      "toSignal": "184200c839",
+      "switches": [
+        {
+          "id": "08916e8c5a",
+          "pos": "plus",
+          "number": "1"
+        }
+      ],
+      "sections": [
+        "I|-2.0,0.0;12.0,0.0;12.0,2.0|6.67,0.33",
+        "I|12.0,0.0;32.0,0.0|22.0,0.0",
+        "I|32.0,0.0;42.0,0.0|37.0,0.0"
+      ],
+      "hostile": [
+        "00168d7aba",
+        "eb5bb9256e"
+      ],
+      "note": "",
+      "auto": true,
+      "length": 44.0,
+      "path": [
+        [
+          -2.0,
+          0.0
+        ],
+        [
+          6.0,
+          0.0
+        ],
+        [
+          12.0,
+          0.0
+        ],
+        [
+          32.0,
+          0.0
+        ],
+        [
+          42.0,
+          0.0
+        ]
+      ]
+    },
+    {
+      "id": "fd353995ae",
+      "number": "5",
+      "name": "Отправление с пути I на перегон",
+      "kind": "train",
+      "type": "departure",
+      "signal": "184200c839",
+      "signalLabel": "Ч1",
+      "aspect": "red",
+      "direction": "even",
+      "fromTrack": "I",
+      "toTrack": "I",
+      "toSignal": "",
+      "switches": [],
+      "sections": [
+        "I|42.0,0.0;44.0,0.0|43.0,0.0"
+      ],
+      "hostile": [],
+      "note": "",
+      "auto": true,
+      "length": 2.0,
+      "path": [
+        [
+          42.0,
+          0.0
+        ],
+        [
+          44.0,
+          0.0
+        ]
+      ]
+    }
+  ],
+  "hiddenRoutes": [],
+  "sectionNames": {}
+}

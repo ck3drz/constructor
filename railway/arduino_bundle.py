@@ -63,8 +63,8 @@ def _readme(scheme, root):
     return (
         "Arduino-проект станции\n"
         "======================\n\n"
-        "Схема: %s\n"
-        "Станция: %s\n\n"
+        f"Схема: {title}\n"
+        f"Станция: {station}\n\n"
         "СОСТАВ АРХИВА\n"
         "  station/station.ino       — сгенерированный скетч станции (открыть в Arduino IDE)\n"
         "  station/stationLib.h/.cpp — библиотека управления стрелками (уже рядом со скетчем)\n"
