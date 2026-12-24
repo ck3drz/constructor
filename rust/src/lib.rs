@@ -10,3 +10,4 @@ pub mod render_svg;
 pub mod reports;
 pub mod routes;
 pub mod simuledu_tz;
+pub mod simulide_gen;

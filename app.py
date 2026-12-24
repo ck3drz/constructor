@@ -19,6 +19,7 @@ from flask import (Flask, Response, abort, jsonify, redirect, render_template,
 
 from railway import arduino_bundle, arduino_gen, catalog as catalog_mod
 from railway import db, model, render_svg, reports, routes, simuledu_tz
+from railway import simulide_gen
 from railway.model import blank_scheme, normalize_scheme
 from railway.demo import mini_test_station
 
@@ -423,6 +424,65 @@ def api_simuledu_tz_payload():
         return jsonify({"error": str(error)}), 422
     if payload.get("format") == "text":
         return Response(result["text"], mimetype="text/plain; charset=utf-8")
+    return jsonify(result)
+
+
+@app.get("/api/schemes/<scheme_id>/simulide.sim1")
+def api_export_simulide(scheme_id):
+    """Схема SimulIDE (.sim1) по сохранённой схеме станции."""
+    record = _current_scheme(scheme_id)
+    sw_mode = request.args.get("sw_mode", "toggle")
+    sw_pin = request.args.get("sw_pin")
+    signal_mode = request.args.get("signal_mode", "auto")
+    try:
+        result = simulide_gen.generate(record["scheme"], sw_mode=sw_mode,
+                                       sw_pin=sw_pin,
+                                       signal_mode=signal_mode)
+    except simulide_gen.SimulideGenError as error:
+        return jsonify({"error": str(error)}), 422
+    title = record["scheme"]["meta"].get("title") or "station"
+    if request.args.get("download") in ("1", "true", "yes"):
+        return Response(
+            result["sim1"],
+            mimetype="text/plain; charset=utf-8",
+            headers={"Content-Disposition": _attachment(title, "sim1")},
+        )
+    return Response(result["sim1"], mimetype="text/plain; charset=utf-8")
+
+
+@app.post("/api/simulide.sim1")
+def api_simulide_sim1_payload():
+    """Схема SimulIDE (.sim1) по схеме из редактора (без сохранения)."""
+    payload = request.get_json(silent=True) or {}
+    scheme = normalize_scheme(payload.get("scheme") or payload)
+    sw_mode = payload.get("sw_mode") or request.args.get("sw_mode", "toggle")
+    sw_pin = payload.get("sw_pin") or request.args.get("sw_pin")
+    signal_mode = (payload.get("signal_mode")
+                   or request.args.get("signal_mode", "auto"))
+    try:
+        result = simulide_gen.generate(scheme, sw_mode=sw_mode,
+                                       sw_pin=sw_pin,
+                                       signal_mode=signal_mode)
+    except simulide_gen.SimulideGenError as error:
+        return jsonify({"error": str(error)}), 422
+    return Response(result["sim1"], mimetype="text/plain; charset=utf-8")
+
+
+@app.post("/api/simulide")
+def api_simulide_payload():
+    """Схема SimulIDE (.sim1) и метаданные по схеме из редактора."""
+    payload = request.get_json(silent=True) or {}
+    scheme = normalize_scheme(payload.get("scheme") or payload)
+    sw_mode = payload.get("sw_mode") or request.args.get("sw_mode", "toggle")
+    sw_pin = payload.get("sw_pin") or request.args.get("sw_pin")
+    signal_mode = (payload.get("signal_mode")
+                   or request.args.get("signal_mode", "auto"))
+    try:
+        result = simulide_gen.generate(scheme, sw_mode=sw_mode,
+                                       sw_pin=sw_pin,
+                                       signal_mode=signal_mode)
+    except simulide_gen.SimulideGenError as error:
+        return jsonify({"error": str(error)}), 422
     return jsonify(result)
 
 

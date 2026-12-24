@@ -22,7 +22,7 @@ os.environ["SCHEME_DB"] = _TMP_DB
 sys.path.insert(0, _BASE)
 
 from railway import (arduino_bundle, arduino_gen, catalog, db, geometry,  # noqa: E402
-                     model, render_svg, reports, simuledu_tz)
+                     model, render_svg, reports, simuledu_tz, simulide_gen)
 from railway import routes as routes_mod  # noqa: E402
 from railway.demo import demo_scheme, mini_test_station  # noqa: E402
 
@@ -1492,6 +1492,175 @@ class ArduinoBundleTest(unittest.TestCase):
         script_response.close()
         self.assertIn("downloadArduinoZip", script)
         self.assertIn("/api/arduino.zip", script)
+
+
+class SimulideGenTest(unittest.TestCase):
+    """Генератор схемы SimulIDE (.sim1) по плану Arduino-скетча."""
+
+    def test_mini_station_sim1_connections(self):
+        result = simulide_gen.generate(mini_test_station())
+        self.assertTrue(result["filename"].endswith(".sim1"))
+        self.assertEqual(result["sim1"], result["code"])
+        root = ET.fromstring(result["sim1"])
+        items = root.findall("item")
+        types = {}
+        for item in items:
+            types[item.get("itemtype")] = types.get(item.get("itemtype"), 0) + 1
+        self.assertEqual(types.get("Subcircuit"), 1)
+        self.assertEqual(types.get("Servo"), 3)
+        self.assertEqual(types.get("Led"), 9)
+        self.assertEqual(types.get("Switch"), 1)
+
+        pairs = {(item.get("startpinid"), item.get("endpinid"))
+                 for item in items if item.get("itemtype") == "Connector"}
+        for expected in (
+                ("Servo-1-in2", "Uno-1-9"),
+                ("Servo-2-in2", "Uno-1-10"),
+                ("Servo-3-in2", "Uno-1-11"),
+                ("Switch-1-pinP0", "Uno-1-5"),
+                ("Led-1-rPin", "Uno-1-2"),
+                ("Led-2-rPin", "Uno-1-3"),
+                ("Led-3-rPin", "Uno-1-4"),
+                ("Led-4-rPin", "Uno-1-6"),
+                ("Led-5-rPin", "Uno-1-7"),
+                ("Led-6-rPin", "Uno-1-8"),
+                ("Led-7-rPin", "Uno-1-A0"),
+                ("Led-8-rPin", "Uno-1-A1"),
+                ("Led-9-rPin", "Uno-1-A2"),
+        ):
+            self.assertIn(expected, pairs)
+        joined = " ".join(
+            "%s %s" % (item.get("startpinid"), item.get("endpinid"))
+            for item in items if item.get("itemtype") == "Connector")
+        self.assertIn("Uno-1-5V0", joined)
+        self.assertIn("Uno-1-GND0", joined)
+        for index in range(1, 4):
+            self.assertIn("Servo-%d-in0" % index, joined)
+            self.assertIn("Servo-%d-in1" % index, joined)
+        self.assertIn("Switch-1-switch0pinN", joined)
+        for index in range(1, 10):
+            self.assertIn("Led-%d-lPin" % index, joined)
+
+    def test_per_arrow_switches_and_errors(self):
+        custom = simulide_gen.generate(mini_test_station(),
+                                       sw_mode="per-arrow")
+        root = ET.fromstring(custom["sim1"])
+        switches = [item for item in root.findall("item")
+                    if item.get("itemtype") == "Switch"]
+        self.assertEqual(len(switches), 3)
+        pairs = {(item.get("startpinid"), item.get("endpinid"))
+                 for item in root.findall("item")
+                 if item.get("itemtype") == "Connector"}
+        self.assertIn(("Switch-1-pinP0", "Uno-1-5"), pairs)
+        self.assertIn(("Switch-2-pinP0", "Uno-1-6"), pairs)
+        self.assertIn(("Switch-3-pinP0", "Uno-1-7"), pairs)
+
+        demo = simulide_gen.generate(demo_scheme())
+        self.assertEqual(demo["signalMode"], "auto")
+        self.assertEqual(len(demo["pcfModules"]), 4)
+        demo_root = ET.fromstring(demo["sim1"])
+        converters = [item for item in demo_root.findall("item")
+                      if item.get("itemtype") == "I2CToParallel"]
+        self.assertEqual(len(converters), 4)
+        self.assertEqual([item.get("Control_Code") for item in converters],
+                         ["32", "33", "34", "35"])
+        demo_pairs = {(item.get("startpinid"), item.get("endpinid"))
+                      for item in demo_root.findall("item")
+                      if item.get("itemtype") == "Connector"}
+        self.assertIn(("Led-1-rPin", "I2CToParallel-1-out0"), demo_pairs)
+        self.assertIn(("Led-30-rPin", "I2CToParallel-4-out5"), demo_pairs)
+        joined_demo = " ".join(
+            "%s %s" % (item.get("startpinid"), item.get("endpinid"))
+            for item in demo_root.findall("item")
+            if item.get("itemtype") == "Connector")
+        self.assertIn("Uno-1-A4", joined_demo)
+        self.assertIn("Uno-1-A5", joined_demo)
+        self.assertIn("I2CToParallel-1-in0", joined_demo)
+        self.assertIn("I2CToParallel-4-in1", joined_demo)
+        for index in range(1, 5):
+            for pin_name in ("in2", "in3", "in4"):
+                self.assertIn("I2CToParallel-%d-%s" % (index, pin_name),
+                              joined_demo)
+
+        forced = simulide_gen.generate(mini_test_station(),
+                                       signal_mode="pcf")
+        self.assertEqual(forced["signalMode"], "pcf")
+        self.assertEqual(len(forced["pcfModules"]), 2)
+        self.assertEqual(forced["sim1"].count('itemtype="I2CToParallel"'), 2)
+
+        with self.assertRaises(simulide_gen.SimulideGenError):
+            simulide_gen.build_sim1(demo_scheme(), signal_mode="arduino")
+        with self.assertRaises(simulide_gen.SimulideGenError):
+            simulide_gen.build_sim1(model.blank_scheme())
+
+
+class SimulideApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        cls.client = app_module.app.test_client()
+
+    def test_sim1_endpoints_and_ui(self):
+        scheme = mini_test_station()
+        posted = self.client.post("/api/simulide.sim1",
+                                  json={"scheme": scheme})
+        self.assertEqual(posted.status_code, 200)
+        self.assertIn("text/plain", posted.headers["Content-Type"])
+        ET.fromstring(posted.data.decode("utf-8"))
+
+        posted_json = self.client.post("/api/simulide",
+                                       json={"scheme": scheme})
+        self.assertEqual(posted_json.status_code, 200)
+        data = posted_json.get_json()
+        self.assertIn("sim1", data)
+        self.assertEqual(data["filename"],
+                         "Мини-станция для теста (3 пути, 3 стрелки, "
+                         "3 светофора).sim1")
+        self.assertEqual(len(data["toggles"]), 1)
+        ET.fromstring(data["sim1"])
+
+        demo_posted = self.client.post("/api/simulide.sim1",
+                                       json={"scheme": demo_scheme()})
+        self.assertEqual(demo_posted.status_code, 200)
+        demo_sim = demo_posted.data.decode("utf-8")
+        ET.fromstring(demo_sim)
+        self.assertEqual(demo_sim.count('itemtype="I2CToParallel"'), 4)
+
+        forced = self.client.post("/api/simulide.sim1",
+                                  json={"scheme": scheme,
+                                        "signal_mode": "pcf"})
+        self.assertEqual(forced.status_code, 200)
+        self.assertEqual(
+            forced.data.decode("utf-8").count('itemtype="I2CToParallel"'), 2)
+
+        failed = self.client.post(
+            "/api/simulide.sim1",
+            json={"scheme": demo_scheme(), "signal_mode": "arduino"})
+        self.assertEqual(failed.status_code, 422)
+        self.assertIn("error", failed.get_json())
+
+        created = self.client.post("/api/schemes/test")
+        self.assertEqual(created.status_code, 201)
+        scheme_id = created.get_json()["id"]
+        try:
+            response = self.client.get(
+                f"/api/schemes/{scheme_id}/simulide.sim1?download=1")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("attachment",
+                          response.headers["Content-Disposition"])
+            self.assertIn(".sim1", response.headers["Content-Disposition"])
+            ET.fromstring(response.data.decode("utf-8"))
+
+            body = self.client.get(f"/editor/{scheme_id}").data.decode("utf-8")
+            self.assertIn('data-act="export-simulide"', body)
+            script_response = self.client.get("/static/js/editor.js")
+            script = script_response.data.decode("utf-8")
+            script_response.close()
+            self.assertIn("downloadSimulide", script)
+            self.assertIn("/api/simulide.sim1", script)
+        finally:
+            self.client.delete(f"/api/schemes/{scheme_id}")
 
 
 if __name__ == "__main__":

@@ -79,6 +79,9 @@
   протокол программатора) — совместим с `stationLib` из `stationProgrammer`.
 * Управление светофорами в скетче через библиотеку **LayoutSigns**
   (`Svetofor`): огни по схеме, Arduino-пины или модули PCF8574, мигание.
+* Генератор схемы **SimulIDE** (`.sim1`) по тому же плану выводов, что и
+  скетч: Uno, сервоприводы, светодиоды светофоров, переключатели, цепи
+  питания и GND.
 
 ## Тестовая мини-станция
 
@@ -212,6 +215,7 @@ railway/                        Python-ядро (эталон паритета)
   arduino_gen.py                генератор Arduino-скетча
   arduino_bundle.py             упаковка ZIP с библиотеками Arduino
   simuledu_tz.py                ТЗ для SimulEDU
+  simulide_gen.py               генератор схемы SimulIDE (.sim1)
   demo.py                       демонстрационная схема «Кузнецово»
   arduino_libs/                 stationLib, LayoutSigns, Adafruit_PCF8574, Adafruit_BusIO
 
@@ -235,6 +239,7 @@ rust/                           Rust-сервер (crate station-scheme)
     arduino_gen.rs              генератор Arduino-скетча
     arduino_bundle.rs           ZIP-комплект Arduino
     simuledu_tz.rs              ТЗ для SimulEDU
+    simulide_gen.rs             генератор схемы SimulIDE (.sim1)
     demo.rs                     демо-схема и мини-станция
     jsonutil.rs                 вспомогательные JSON-функции
   tests/
@@ -308,6 +313,9 @@ Rust-сервер реализует тот же набор маршрутов, 
 | `POST` | `/api/arduino.zip` | ZIP-комплект: скетч + библиотеки (по схеме из запроса) |
 | `GET` | `/api/schemes/<id>/simuledu-tz` | ТЗ оборудования для SimulEDU (`?download=1`, `?format=text`) |
 | `POST` | `/api/simuledu-tz` | ТЗ оборудования по схеме из запроса (без сохранения) |
+| `GET` | `/api/schemes/<id>/simulide.sim1` | схема SimulIDE `.sim1` (`?download=1`, `?sw_mode=per-arrow`, `?sw_pin=N`, `?signal_mode=auto\|arduino\|pcf\|off`) |
+| `POST` | `/api/simulide.sim1` | `.sim1` по схеме из запроса (`text/plain`, без сохранения) |
+| `POST` | `/api/simulide` | `.sim1` и метаданные по схеме из запроса (JSON) |
 | `GET` | `/api/export/all` | резервная выгрузка всех схем |
 | `GET` | `/editor/<id>`, `/tables/<id>`, `/print/<id>`, `/schemes` | страницы |
 
@@ -445,6 +453,40 @@ Arduino-скетчем.
 LayoutSigns рассчитана на общий плюс светофоров (`light_off_value = 1`);
 `work()` содержит внутреннюю задержку 10 мс и поддерживает один мигающий
 огонь на один объект `Svetofor`.
+
+## Схема SimulIDE (.sim1)
+
+Генератор `railway/simulide_gen.py` (Rust-версия: `rust/src/simulide_gen.rs`)
+собирает схему SimulIDE 1.1.x по тому же плану выводов, что и Arduino-скетч:
+подцепь Uno (ATmega328P), сервоприводы стрелок, светодиоды огней светофоров,
+переключатели и цепи +5V/GND. Номера выводов, режим переключателей
+(`toggle` / `per-arrow`) и выбранные пины совпадают со скетчем.
+
+В редакторе пункт меню **«Ещё» → «Скачать схему SimulIDE (.sim1)»**
+скачивает файл `<название схемы>.sim1` по текущей (в том числе
+несохранённой) схеме. API:
+
+* `GET /api/schemes/<id>/simulide.sim1` — `.sim1` сохранённой схемы
+  (`?download=1`, `?sw_mode=per-arrow`, `?sw_pin=N`,
+  `?signal_mode=auto|arduino|pcf|off`);
+* `POST /api/simulide.sim1` с JSON `{"scheme": {...}, "signal_mode": "auto"}`
+  — `.sim1` в ответе (`text/plain`);
+* `POST /api/simulide` — JSON с полями `sim1`, `code`, `filename`,
+  `signalMode`, `pcfModules`, `swMode`, `swPin`, `arrows`, `signals`,
+  `toggles`, `warnings`.
+
+Огни светофоров подключаются к Arduino-пинам, а модули PCF8574
+эмулируются компонентами SimulIDE **`I2CToParallel`** на шине I2C A4/A5
+(SDA — `in0`, SCL — `in1`; адрес задаётся `Control_Code` = 32…39,
+входы A0–A2 притянуты к земле). Режим `signal_mode="auto"` использует
+прямые Arduino-пины, а при нехватке переходит на `I2CToParallel`;
+`signal_mode="pcf"` включает преобразователи принудительно; при
+`signal_mode="arduino"` и нехватке пинов возвращается ошибка 422.
+Выходы `out0…out7` каждого преобразователя подключены к катодам
+соответствующих светодиодов. Светодиоды подключаются с общим анодом на +5V
+(активный низкий уровень, как в `LayoutSigns`): анод `lPin` — к +5V,
+катод `rPin` — к пину Arduino или выходу `I2CToParallel`. В режиме
+`per-arrow` создаётся отдельный переключатель `SW_PIN_N` на каждую стрелку.
 
 ## Логическая модель
 
