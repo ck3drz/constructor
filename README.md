@@ -585,17 +585,32 @@ HTTP-слой, а `parity*.py` сравнивают ответы Rust-серве
 
 ## Автосборка (GitHub Actions)
 
-Workflow `.github/workflows/rust-release.yml` запускается на `windows-latest`:
+Workflow `.github/workflows/rust-release.yml` собирает проект под три платформы:
+
+* `build-windows` (`windows-latest`) — NSIS-установщик, portable ZIP и
+  `station-scheme-windows-x64.exe`;
+* `build-linux` (`ubuntu-latest`) — `.deb`, AppImage, portable `.tar.gz` и
+  `station-scheme-linux-x64`;
+* `build-fedora` (контейнер `fedora:latest`) — `.rpm` и `station-scheme-fedora-x64`.
+
+Итоговый job `publish` скачивает артефакты всех сборок и при необходимости
+публикует их в один GitHub Release. Триггеры:
 
 * `push` в `main` — собирает проект и обновляет prerelease `nightly` в GitHub Releases;
 * `push` тега `v*` — публикует версионный GitHub Release;
 * `pull_request` в `main` — прогоняет тесты и сборку, загружает артефакты в Actions;
 * `workflow_dispatch` — ручной запуск; при `release=true` публикует Release с указанным `tag`.
 
-Workflow выполняет `cargo test --locked` и `cargo build --release --locked` для
-Rust-сервера, собирает NSIS-установщик Tauri, формирует portable ZIP и отдельный
-`station-scheme-windows-x64.exe`, а затем выкладывает артефакты в GitHub Actions
-и GitHub Releases.
+В каждом job выполняется `cargo test --locked` и `cargo build --release --locked`
+для Rust-сервера. Linux-сборка использует системный `libsqlite3` (в CI ставятся
+`libsqlite3-dev` / `sqlite-devel`), а установщики формируются Tauri CLI.
+
+Для локальной сборки на Linux/Fedora нужны зависимости Tauri (Ubuntu:
+`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+libxdo-dev libssl-dev libsqlite3-dev`; Fedora: `webkit2gtk4.1-devel
+libappindicator-gtk3-devel librsvg2-devel patchelf libxdo-devel openssl-devel
+sqlite-devel`), затем `cd rust && cargo build --release` и
+`npx @tauri-apps/cli@^2 build --bundles deb,appimage` (или `--bundles rpm`).
 
 ## Замечания по реализации
 

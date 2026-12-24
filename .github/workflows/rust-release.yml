@@ -1,4 +1,4 @@
-name: Rust/Tauri Windows build and release
+name: Rust/Tauri build and release
 
 on:
   push:
@@ -26,12 +26,11 @@ env:
 jobs:
   build-windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -59,10 +58,10 @@ jobs:
       - name: Patch Tauri config for release server
         shell: pwsh
         run: |
-          $path = 'rust/src-tauri/tauri.conf.json'
+          $path = 'rust/src-tauri/tauri.windows.conf.json'
           $text = Get-Content -Path $path -Raw
           $text = $text.Replace('../target/debug/station-scheme.exe', '../target/release/station-scheme.exe')
-          Set-Content -Path $path -Value $text -Encoding utf8
+          Set-Content -Path $path -Value $text -Encoding utf8NoBOM
 
       - name: Build Tauri app (NSIS)
         working-directory: rust
@@ -112,9 +111,193 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            patchelf \
+            libssl-dev \
+            libsqlite3-dev \
+            libgtk-3-dev \
+            libsoup-3.0-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust -> target
+            rust/src-tauri -> target
+
+      - name: Rust tests
+        working-directory: rust
+        run: cargo test --locked
+
+      - name: Build Rust server (release)
+        working-directory: rust
+        run: cargo build --release --locked
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Patch Tauri config for release server
+        run: |
+          sed -i 's#../target/debug/station-scheme#../target/release/station-scheme#g' rust/src-tauri/tauri.linux.conf.json
+
+      - name: Build Tauri app (deb + AppImage)
+        working-directory: rust
+        run: npx --yes @tauri-apps/cli@^2 build --bundles deb,appimage
+
+      - name: Prepare release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp rust/target/release/station-scheme dist/station-scheme-linux-x64
+
+          portable=dist/StationScheme-portable-linux-x64
+          mkdir -p "$portable/static" "$portable/templates" "$portable/railway"
+          cp rust/src-tauri/target/release/station-scheme-desktop "$portable/station-scheme-desktop"
+          cp rust/target/release/station-scheme "$portable/station-scheme"
+          cp -r static/. "$portable/static/"
+          cp -r templates/. "$portable/templates/"
+          cp -r railway/arduino_libs "$portable/railway/arduino_libs"
+          tar -C dist -czf dist/StationScheme-portable-linux-x64.tar.gz StationScheme-portable-linux-x64
+          rm -rf "$portable"
+
+          found=0
+          for f in rust/src-tauri/target/release/bundle/deb/*.deb rust/src-tauri/target/release/bundle/appimage/*.AppImage; do
+            if [ -f "$f" ]; then
+              cp "$f" dist/
+              found=1
+            fi
+          done
+          if [ "$found" -ne 1 ]; then
+            echo "Tauri Linux bundles (deb/AppImage) were not created"
+            find rust/src-tauri/target/release/bundle -maxdepth 3 -type f 2>/dev/null || true
+            exit 1
+          fi
+          ls -la dist
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: StationScheme-linux-x64
+          path: dist/*
+          if-no-files-found: error
+
+  build-fedora:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install system dependencies
+        run: |
+          dnf -y install \
+            git curl ca-certificates tar xz gcc gcc-c++ make cmake pkgconf-pkg-config \
+            webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel patchelf \
+            libxdo-devel sqlite-devel gtk3-devel libsoup3-devel openssl-devel \
+            file which
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust -> target
+            rust/src-tauri -> target
+
+      - name: Rust tests
+        working-directory: rust
+        run: cargo test --locked
+
+      - name: Build Rust server (release)
+        working-directory: rust
+        run: cargo build --release --locked
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Patch Tauri config for release server
+        run: |
+          sed -i 's#../target/debug/station-scheme#../target/release/station-scheme#g' rust/src-tauri/tauri.linux.conf.json
+
+      - name: Build Tauri app (RPM)
+        working-directory: rust
+        run: npx --yes @tauri-apps/cli@^2 build --bundles rpm
+
+      - name: Prepare release artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp rust/target/release/station-scheme dist/station-scheme-fedora-x64
+
+          found=0
+          for f in rust/src-tauri/target/release/bundle/rpm/*.rpm; do
+            if [ -f "$f" ]; then
+              cp "$f" dist/
+              found=1
+            fi
+          done
+          if [ "$found" -ne 1 ]; then
+            echo "Tauri Fedora RPM bundle was not created"
+            find rust/src-tauri/target/release/bundle -maxdepth 3 -type f 2>/dev/null || true
+            exit 1
+          fi
+          ls -la dist
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: StationScheme-fedora-x64
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [ build-windows, build-linux, build-fedora ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: StationScheme-*
+          path: dist
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -la dist
+
       - name: Resolve release metadata
         id: release_meta
-        shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
@@ -122,28 +305,20 @@ jobs:
           INPUT_RELEASE: ${{ inputs.release }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          $publish = 'false'
-          $tag = ''
-          $prerelease = 'false'
-          $name = ''
-          if ($env:REF_TYPE -eq 'tag') {
-            $publish = 'true'
-            $tag = $env:REF_NAME
-            $name = "StationScheme $tag"
-          } elseif ($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -eq 'main') {
-            $publish = 'true'
-            $tag = 'nightly'
-            $prerelease = 'true'
-            $name = 'StationScheme nightly'
-          } elseif ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_RELEASE -eq 'true' -and $env:INPUT_TAG) {
-            $publish = 'true'
-            $tag = $env:INPUT_TAG
-            $name = "StationScheme $tag"
-          }
-          "publish=$publish" >> $env:GITHUB_OUTPUT
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
-          "name=$name" >> $env:GITHUB_OUTPUT
+          publish=false; tag=''; prerelease=false; name=''
+          if [ "$REF_TYPE" = "tag" ]; then
+            publish=true; tag="$REF_NAME"; name="StationScheme $tag"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "main" ]; then
+            publish=true; tag=nightly; prerelease=true; name='StationScheme nightly'
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_RELEASE" = "true" ] && [ -n "$INPUT_TAG" ]; then
+            publish=true; tag="$INPUT_TAG"; name="StationScheme $tag"
+          fi
+          {
+            echo "publish=$publish"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+            echo "name=$name"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         if: steps.release_meta.outputs.publish == 'true'

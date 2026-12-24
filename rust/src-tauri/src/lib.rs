@@ -4,7 +4,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+#[cfg(windows)]
+const SERVER_NAME: &str = "station-scheme.exe";
+#[cfg(not(windows))]
+const SERVER_NAME: &str = "station-scheme";
 
 #[cfg(windows)]
 mod win_job {
@@ -75,26 +80,32 @@ fn attach_job(_child: &Child) -> Option<JobHandle> {
     }
 }
 
-fn server_exe() -> PathBuf {
+fn server_exe(resource_dir: Option<&Path>) -> PathBuf {
     if let Ok(path) = std::env::var("STATION_SERVER_EXE") {
         return PathBuf::from(path);
     }
+    let name = SERVER_NAME;
     let mut candidates = Vec::new();
+    if let Some(dir) = resource_dir {
+        candidates.push(dir.join(name));
+        candidates.push(dir.join("resources").join(name));
+        candidates.push(dir.join("resources").join("binaries").join(name));
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("station-scheme.exe"));
-            candidates.push(dir.join("resources").join("station-scheme.exe"));
-            candidates.push(dir.join("resources").join("binaries").join("station-scheme.exe"));
+            candidates.push(dir.join(name));
+            candidates.push(dir.join("resources").join(name));
+            candidates.push(dir.join("resources").join("binaries").join(name));
         }
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    candidates.push(manifest.join("..").join("target").join("debug").join("station-scheme.exe"));
-    candidates.push(manifest.join("..").join("target").join("release").join("station-scheme.exe"));
-    candidates.push(std::env::current_dir().unwrap_or_default().join("station-scheme.exe"));
+    candidates.push(manifest.join("..").join("target").join("debug").join(name));
+    candidates.push(manifest.join("..").join("target").join("release").join(name));
+    candidates.push(std::env::current_dir().unwrap_or_default().join(name));
     if let Some(found) = candidates.iter().find(|p| p.exists()) {
         return found.clone();
     }
-    candidates.into_iter().next().unwrap_or_else(|| PathBuf::from("station-scheme.exe"))
+    candidates.into_iter().next().unwrap_or_else(|| PathBuf::from(name))
 }
 
 fn default_data_dir() -> PathBuf {
@@ -116,8 +127,8 @@ fn webview_data_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("webview2")
 }
 
-fn start_server(port: u16) -> Option<ServerGuard> {
-    let exe = server_exe();
+fn start_server(port: u16, resource_dir: Option<&Path>) -> Option<ServerGuard> {
+    let exe = server_exe(resource_dir);
     if !exe.exists() {
         eprintln!("Rust-сервер не найден: {}", exe.display());
         return None;
@@ -127,11 +138,15 @@ fn start_server(port: u16) -> Option<ServerGuard> {
     let db_path = data_dir.join("schemes.db");
     let mut cmd = Command::new(&exe);
     cmd.env("PORT", port.to_string()).env("SCHEME_DB", &db_path);
-    let resource_roots = [
-        exe.parent().map(|d| d.join("resources")),
-        exe.parent().map(|d| d.to_path_buf()),
-    ];
-    for root in resource_roots.into_iter().flatten() {
+    let mut resource_roots: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = resource_dir {
+        resource_roots.push(dir.to_path_buf());
+    }
+    if let Some(parent) = exe.parent() {
+        resource_roots.push(parent.join("resources"));
+        resource_roots.push(parent.to_path_buf());
+    }
+    for root in resource_roots {
         let candidates = [
             ("STATIC_DIR", root.join("static")),
             ("TEMPLATES_DIR", root.join("templates")),
@@ -222,15 +237,6 @@ pub fn run() {
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or_else(free_port);
-    let mut server = start_server(port);
-    let ready = match server.as_mut() {
-        Some(guard) => wait_server(port, &mut guard.child),
-        None => false,
-    };
-    if !ready {
-        eprintln!("Rust-сервер не ответил на порту {port}");
-    }
-    let url = format!("http://127.0.0.1:{port}/");
     let data_dir = default_data_dir();
     let webview_dir = webview_data_dir(&data_dir);
     let _ = std::fs::create_dir_all(&webview_dir);
@@ -240,6 +246,19 @@ pub fn run() {
 
     let result = tauri::Builder::default()
         .setup(move |app| {
+            let resource_dir = app.path().resource_dir().ok();
+            let mut server = start_server(port, resource_dir.as_deref());
+            let ready = match server.as_mut() {
+                Some(guard) => wait_server(port, &mut guard.child),
+                None => false,
+            };
+            if !ready {
+                eprintln!("Rust-сервер не ответил на порту {port}");
+            }
+            if let Some(guard) = server {
+                app.manage(std::sync::Mutex::new(guard));
+            }
+            let url = format!("http://127.0.0.1:{port}/");
             let target = if ready {
                 WebviewUrl::External(url.parse().expect("URL Rust-сервера"))
             } else {
@@ -255,9 +274,6 @@ pub fn run() {
         })
         .run(tauri::generate_context!());
 
-    if let Some(mut guard) = server.take() {
-        guard.stop();
-    }
     if let Err(e) = result {
         eprintln!("Ошибка запуска Tauri-приложения: {e}");
         std::process::exit(1);
