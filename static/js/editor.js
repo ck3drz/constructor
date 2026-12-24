@@ -30,12 +30,34 @@
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
-  function toast(message) {
+  /** Уведомление: options.type ('ok' | 'error' | 'warn'), options.action {label, onClick}. */
+  function toast(message, options) {
+    options = options || {};
     const node = $('#toast');
-    node.textContent = message;
-    node.classList.add('show');
+    if (!node) return;
     clearTimeout(toast._t);
-    toast._t = setTimeout(function () { node.classList.remove('show'); }, 2200);
+    node.textContent = '';
+    node.classList.remove('show', 'error', 'ok', 'warn', 'action');
+    const text = document.createElement('span');
+    text.textContent = message;
+    node.appendChild(text);
+    if (options.type) node.classList.add(options.type);
+    if (options.action) {
+      node.classList.add('action');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'toast-action';
+      button.textContent = options.action.label;
+      button.addEventListener('click', function () {
+        node.classList.remove('show');
+        options.action.onClick();
+      });
+      node.appendChild(button);
+    }
+    node.classList.add('show');
+    const duration = options.duration || (options.action ? 6000
+      : (options.type === 'error' ? 5000 : 2200));
+    toast._t = setTimeout(function () { node.classList.remove('show'); }, duration);
   }
 
   async function api(url, options) {
@@ -76,6 +98,12 @@
     activeSectionId: null,
     showSections: true,
     sectionPickRoute: null,
+    sectionsError: null,
+    validationError: null,
+    savedJson: null,
+    rev: 0,
+    flashIds: null,
+    flashUntil: 0,
   };
 
   const SNAP_FALLBACK_PX = 16;
@@ -163,11 +191,25 @@
 
   // ------------------------------------------------------------------ история
 
+  /** Содержимое схемы без вида — для сравнения с сохранённой версией. */
+  function contentSnapshot() {
+    return JSON.stringify({
+      meta: state.scheme.meta,
+      elements: state.scheme.elements,
+      routes: state.scheme.routes || [],
+      hiddenRoutes: state.scheme.hiddenRoutes || [],
+      sectionNames: state.scheme.sectionNames || {},
+    });
+  }
+
   function snapshot() {
     return JSON.stringify({
       meta: state.scheme.meta,
       view: state.scheme.view,
       elements: state.scheme.elements,
+      routes: state.scheme.routes || [],
+      hiddenRoutes: state.scheme.hiddenRoutes || [],
+      sectionNames: state.scheme.sectionNames || {},
     });
   }
 
@@ -202,14 +244,23 @@
     state.scheme.meta = data.meta;
     state.scheme.elements = data.elements;
     state.scheme.view = data.view;
+    if (data.routes !== undefined) state.scheme.routes = data.routes;
+    if (data.hiddenRoutes !== undefined) state.scheme.hiddenRoutes = data.hiddenRoutes;
+    if (data.sectionNames !== undefined) state.scheme.sectionNames = data.sectionNames;
     state.selection.forEach(function (id) {
       if (!elementById(id)) state.selection.delete(id);
     });
+    if (state.activeRouteId && !(state.scheme.routes || []).some(function (route) {
+      return route.id === state.activeRouteId;
+    })) state.activeRouteId = null;
     state.histIndex = index;
-    markDirty(true);
+    markDirty(contentSnapshot() !== state.savedJson);
     renderAll();
     buildPropsPanel();
+    if ($('#tab-routes') && !$('#tab-routes').classList.contains('hidden')) buildRoutesPanel();
+    if ($('#tab-sections') && !$('#tab-sections').classList.contains('hidden')) buildSectionsPanel();
     updateHistoryButtons();
+    scheduleValidation();
   }
 
   function undo() { if (state.histIndex > 0) restoreHistory(state.histIndex - 1); }
@@ -224,7 +275,15 @@
 
   function markDirty(flag) {
     state.dirty = flag;
-    $('#dirty-dot').classList.toggle('on', flag);
+    const dot = $('#dirty-dot');
+    if (dot) dot.classList.toggle('on', flag);
+    if (flag) {
+      state.rev += 1;
+      saveDraft();
+      scheduleAutosave();
+    } else {
+      clearDraft();
+    }
   }
 
   /** Изменение схемы: отрисовать, пометить «грязной», обновить проверку. */
@@ -332,6 +391,22 @@
       });
       layerOverlay.appendChild(node);
     });
+
+    // кратковременная подсветка элементов, к которым перешли из замечаний
+    if (state.flashIds && Date.now() < state.flashUntil) {
+      state.flashIds.forEach(function (id) {
+        const el = elementById(id);
+        if (!el) return;
+        const b = Rail.bbox(el);
+        const pad = 0.35;
+        layerOverlay.appendChild(mkSvg('rect', {
+          x: b[0] - pad, y: b[1] - pad,
+          width: (b[2] - b[0]) + pad * 2, height: (b[3] - b[1]) + pad * 2,
+          fill: '#ff9f1a', 'fill-opacity': 0.18, stroke: '#e07a00',
+          'stroke-width': String(2 / g), rx: 3 / g,
+        }));
+      });
+    }
 
     // порты выделенных путевых элементов
     const connected = connectedPortSet();
@@ -474,19 +549,27 @@
     });
   }
 
-  const refreshSections = debounce(async function () {
+  async function refreshSectionsNow() {
     try {
       const data = await api('/api/sections', {
         method: 'POST',
         body: JSON.stringify({ scheme: state.scheme }),
       });
       state.sections = data.sections || [];
-      if (!$('#tab-sections').classList.contains('hidden')) buildSectionsPanel();
+      state.sectionsError = null;
+      if ($('#tab-sections') && !$('#tab-sections').classList.contains('hidden')) {
+        buildSectionsPanel();
+      }
       renderOverlay();
+      return true;
     } catch (error) {
-      /* участки не критичны для рисования */
+      /* участки не критичны для рисования, но ошибку запоминаем */
+      state.sectionsError = error.message || 'сервер недоступен';
+      return false;
     }
-  }, 500);
+  }
+
+  const refreshSections = debounce(function () { refreshSectionsNow(); }, 500);
 
   function buildSectionsPanel() {
     const host = $('#tab-sections');
@@ -599,10 +682,23 @@
         item.appendChild(chips);
       }
 
-      item.addEventListener('click', function () {
+      item.tabIndex = 0;
+      item.setAttribute('role', 'button');
+      const toggleSection = function () {
         state.activeSectionId = (state.activeSectionId === section.id) ? null : section.id;
         buildSectionsPanel();
         renderOverlay();
+      };
+      item.addEventListener('click', function (event) {
+        if (event.target !== item) return;
+        toggleSection();
+      });
+      item.addEventListener('keydown', function (event) {
+        if (event.target !== item) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          toggleSection();
+        }
       });
       list.appendChild(item);
     });
@@ -726,6 +822,12 @@
     $('#hud-sel').textContent = count === 0 ? 'ничего не выбрано'
       : (count === 1 ? describe(elementById(Array.from(state.selection)[0]))
         : 'выбрано элементов: ' + count);
+    const toolNode = $('#hud-tool');
+    if (toolNode) {
+      const spec = state.tool ? Rail.typeSpec(state.tool) : null;
+      toolNode.textContent = spec ? 'Инструмент: ' + spec.label + ' · Esc — отменить' : '';
+      toolNode.classList.toggle('on', !!spec);
+    }
   }
 
   function describe(el) {
@@ -1006,6 +1108,7 @@
     document.querySelectorAll('.palette-item').forEach(function (node) {
       node.classList.toggle('active', node.dataset.type === type);
     });
+    updateHud();
     if (!type) renderOverlay();
   }
 
@@ -1459,7 +1562,16 @@
           ? ' · враждебных: ' + route.hostile.length : '');
       item.appendChild(meta);
 
+      item.tabIndex = 0;
+      item.setAttribute('role', 'button');
       item.addEventListener('click', function () { selectRoute(route.id); });
+      item.addEventListener('keydown', function (event) {
+        if (event.target !== item) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          selectRoute(route.id);
+        }
+      });
       list.appendChild(item);
     });
     host.appendChild(list);
@@ -1756,17 +1868,15 @@
     state.scheme.routes = (state.scheme.routes || []).filter(function (item) {
       return item.id !== route.id;
     });
-    if (route.auto) {
-      const key = [route.signal, route.toSignal || '', route.toTrack || ''].join('|');
-      const hidden = state.scheme.hiddenRoutes || (state.scheme.hiddenRoutes = []);
-      if (hidden.indexOf(key) < 0) hidden.push(key);
-    }
     if (state.activeRouteId === route.id) state.activeRouteId = null;
     markDirty(true);
     pushHistory();
     buildRoutesPanel();
     renderOverlay();
-    toast('Маршрут удалён');
+    scheduleValidation();
+    toast('Маршрут «' + routeTitle(route) + '» удалён', {
+      action: { label: 'Отменить', onClick: function () { undo(); } },
+    });
   }
 
   function addRouteManually() {
@@ -1795,6 +1905,9 @@
   }
 
   async function buildRoutes() {
+    const existing = state.scheme.routes || [];
+    if (existing.length && !window.confirm('Заново построить маршруты по геометрии схемы?\n'
+      + 'Ручные маршруты и номера сохранятся, авто-маршруты будут пересобраны.')) return;
     try {
       const data = await api('/api/routes/build', {
         method: 'POST',
@@ -1810,9 +1923,9 @@
       toast('Собрано маршрутов: ' + data.routes.length
         + (data.stats.dropped ? ', отброшено вариантов: ' + data.stats.dropped : '')
         + (data.stats.skippedSignals.length
-          ? '. Без маршрутов: ' + data.stats.skippedSignals.join(', ') : ''));
+          ? '. Без маршрутов: ' + data.stats.skippedSignals.join(', ') : ''), { type: 'ok' });
     } catch (error) {
-      toast('Не удалось собрать маршруты: ' + error.message);
+      toast('Не удалось собрать маршруты: ' + error.message, { type: 'error' });
     }
   }
 
@@ -1833,7 +1946,11 @@
   }
 
   function openTables() {
-    ensureSaved().then(function () {
+    ensureSaved().then(function (ok) {
+      if (!ok) {
+        toast('Не удалось сохранить схему — переход к таблицам отменён', { type: 'error' });
+        return;
+      }
       window.location.href = '/tables/' + state.schemeId;
     });
   }
@@ -1857,11 +1974,23 @@
         method: 'POST',
         body: JSON.stringify({ scheme: state.scheme }),
       });
+      state.validationError = null;
       state.issues = data.issues || [];
       updateIssueBadge(data.summary);
       if (!$('#tab-check').classList.contains('hidden')) renderIssues(data);
     } catch (error) {
-      /* проверка не критична */
+      state.validationError = error.message || 'сервер недоступен';
+      const badge = $('#issue-badge');
+      if (badge) {
+        badge.textContent = '!';
+        badge.classList.remove('ok', 'warn', 'error');
+        badge.classList.add('error');
+        badge.title = 'Проверка недоступна: ' + state.validationError;
+      }
+      const host = $('#tab-check');
+      if (host && !host.classList.contains('hidden')) {
+        host.textContent = 'Не удалось выполнить проверку: ' + state.validationError;
+      }
     }
   }, 700);
 
@@ -1876,10 +2005,10 @@
     if (errors) badge.classList.add('error');
     else if (warnings) badge.classList.add('warn');
     else badge.classList.add('ok');
-    if (summary) {
-      $('#hud-sel').title = 'Ошибок: ' + (summary.errors || 0)
-        + ', предупреждений: ' + (summary.warnings || 0);
-    }
+    badge.title = state.validationError
+      ? 'Проверка недоступна: ' + state.validationError
+      : 'Ошибок: ' + errors + ', предупреждений: ' + warnings
+        + (summary ? '' : '');
   }
 
   function renderIssues(data) {
@@ -1915,12 +2044,26 @@
       node.className = 'issue issue-' + issue.level;
       node.textContent = issue.message;
       if (issue.ids && issue.ids.length) {
-        node.addEventListener('click', function () {
-          selectTab('props');
+        node.title = 'Показать элемент на схеме';
+        node.tabIndex = 0;
+        node.setAttribute('role', 'button');
+        const jump = function () {
           state.selection = new Set(issue.ids);
+          const first = elementById(issue.ids[0]);
+          if (first) centerOn(first.x, first.y);
+          state.flashIds = new Set(issue.ids);
+          state.flashUntil = Date.now() + 1500;
+          selectTab('props');
           buildPropsPanel();
           renderOverlay();
           updateHud();
+          setTimeout(function () {
+            if (Date.now() >= state.flashUntil) { state.flashIds = null; renderOverlay(); }
+          }, 1550);
+        };
+        node.addEventListener('click', jump);
+        node.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); jump(); }
         });
       }
       host.appendChild(node);
@@ -2093,7 +2236,62 @@
     swMode: 'toggle',
     swPin: 5,
     signalMode: 'auto',
+    rev: -1,
   };
+
+  /** Модальные окна: удержание фокуса внутри и возврат фокуса при закрытии. */
+  let modalReturnFocus = null;
+
+  function trapModalKeydown(event) {
+    if (event.key !== 'Tab') return;
+    const dialog = event.currentTarget;
+    const focusable = Array.prototype.slice.call(dialog.querySelectorAll(
+      'button:not([disabled]), select:not([disabled]), input:not([disabled]), '
+      + 'textarea:not([disabled]), a[href], [tabindex="0"]'
+    )).filter(function (node) { return node.offsetParent !== null; });
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function showModal(dialog) {
+    if (!dialog) return;
+    modalReturnFocus = document.activeElement;
+    dialog.classList.remove('hidden');
+    dialog.addEventListener('keydown', trapModalKeydown);
+    const focusTarget = dialog.querySelector(
+      '.modal-head button:not([disabled]), .arduino-code, [tabindex="0"]');
+    if (focusTarget) focusTarget.focus();
+  }
+
+  function hideModal(dialog) {
+    if (!dialog) return;
+    dialog.classList.add('hidden');
+    dialog.removeEventListener('keydown', trapModalKeydown);
+    if (modalReturnFocus && typeof modalReturnFocus.focus === 'function') {
+      modalReturnFocus.focus();
+    }
+    modalReturnFocus = null;
+  }
+
+  function setModalBusy(dialog, selectors, busy) {
+    if (!dialog) return;
+    selectors.forEach(function (selector) {
+      const node = dialog.querySelector(selector);
+      if (node) node.disabled = busy;
+    });
+  }
+
+  // крестик закрытия не блокируем — окно можно закрыть и во время генерации
+  const ARDUINO_BUTTONS = ['#arduino-refresh', '#arduino-copy', '#arduino-download',
+    '#arduino-download-zip'];
 
   async function generateArduino(data) {
     try {
@@ -2107,41 +2305,46 @@
       });
       arduinoState.code = result.code || '';
       arduinoState.data = result;
+      arduinoState.rev = state.rev;
       renderArduinoDialog();
       return result;
     } catch (error) {
-      toast('Ошибка генерации скетча: ' + error.message);
+      toast('Ошибка генерации скетча: ' + error.message, { type: 'error' });
       throw error;
     }
   }
 
   async function refreshArduinoPreview() {
+    const dialog = $('#arduino-dialog');
     $('#arduino-code').textContent = 'Генерация кода…';
     $('#arduino-meta').textContent = '';
     $('#arduino-warnings').innerHTML = '';
+    setModalBusy(dialog, ARDUINO_BUTTONS, true);
     try {
       await generateArduino();
     } catch (error) {
       arduinoState.code = '';
       arduinoState.data = null;
+      arduinoState.rev = -1;
       $('#arduino-code').textContent = 'Ошибка генерации: ' + error.message;
+    } finally {
+      setModalBusy(dialog, ARDUINO_BUTTONS, false);
     }
   }
 
   async function openArduinoDialog() {
     const dialog = $('#arduino-dialog');
     if (!dialog) return;
-    dialog.classList.remove('hidden');
     const mode = $('#arduino-mode');
     if (mode) mode.value = arduinoState.swMode;
     const signalMode = $('#arduino-signal-mode');
     if (signalMode) signalMode.value = arduinoState.signalMode;
+    showModal(dialog);
     await refreshArduinoPreview();
   }
 
   function closeArduinoDialog() {
-    const dialog = $('#arduino-dialog');
-    if (dialog) dialog.classList.add('hidden');
+    hideModal($('#arduino-dialog'));
   }
 
   function renderArduinoDialog() {
@@ -2226,7 +2429,7 @@
   }
 
   async function exportArduino() {
-    if (!arduinoState.code) return openArduinoDialog();
+    if (!arduinoState.code || arduinoState.rev !== state.rev) return openArduinoDialog();
     downloadArduinoCode();
   }
 
@@ -2235,7 +2438,11 @@
   const simuleduState = {
     data: null,
     text: '',
+    rev: -1,
   };
+
+  const SIMULEDU_BUTTONS = ['#simuledu-refresh', '#simuledu-copy', '#simuledu-download',
+    '#simuledu-download-text'];
 
   async function generateSimuledu(data) {
     try {
@@ -2245,37 +2452,42 @@
       });
       simuleduState.data = result.tz || null;
       simuleduState.text = result.text || '';
+      simuleduState.rev = state.rev;
       renderSimuleduDialog();
       return result;
     } catch (error) {
-      toast('Ошибка генерации ТЗ: ' + error.message);
+      toast('Ошибка генерации ТЗ: ' + error.message, { type: 'error' });
       throw error;
     }
   }
 
   async function refreshSimuleduPreview() {
+    const dialog = $('#simuledu-dialog');
     $('#simuledu-code').textContent = 'Генерация ТЗ…';
     $('#simuledu-meta').textContent = '';
     $('#simuledu-warnings').innerHTML = '';
+    setModalBusy(dialog, SIMULEDU_BUTTONS, true);
     try {
       await generateSimuledu();
     } catch (error) {
       simuleduState.data = null;
       simuleduState.text = '';
+      simuleduState.rev = -1;
       $('#simuledu-code').textContent = 'Ошибка генерации ТЗ: ' + error.message;
+    } finally {
+      setModalBusy(dialog, SIMULEDU_BUTTONS, false);
     }
   }
 
   async function openSimuleduDialog() {
     const dialog = $('#simuledu-dialog');
     if (!dialog) return;
-    dialog.classList.remove('hidden');
+    showModal(dialog);
     await refreshSimuleduPreview();
   }
 
   function closeSimuleduDialog() {
-    const dialog = $('#simuledu-dialog');
-    if (dialog) dialog.classList.add('hidden');
+    hideModal($('#simuledu-dialog'));
   }
 
   function renderSimuleduDialog() {
@@ -2341,7 +2553,7 @@
   }
 
   async function exportSimuleduTz() {
-    if (simuleduState.data) return downloadSimuleduJson();
+    if (simuleduState.data && simuleduState.rev === state.rev) return downloadSimuleduJson();
     await openSimuleduDialog();
   }
 
@@ -2374,6 +2586,33 @@
 
   // ------------------------------------------------------------------ сервер
 
+  const DRAFT_PREFIX = 'constructor:draft:';
+  let draftTimer = null;
+
+  function draftKey() { return DRAFT_PREFIX + state.schemeId; }
+
+  /** Черновик в localStorage: защищает работу при закрытии окна и сбое. */
+  function saveDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(function () {
+      if (!state.dirty || !state.scheme) return;
+      try {
+        localStorage.setItem(draftKey(), JSON.stringify({ at: Date.now(), scheme: state.scheme }));
+      } catch (error) { /* хранилище недоступно — не мешаем работе */ }
+    }, 300);
+  }
+
+  function clearDraft() {
+    clearTimeout(draftTimer);
+    try { localStorage.removeItem(draftKey()); } catch (error) { /* ignore */ }
+  }
+
+  /** Тихая автосохранение на сервер через паузу после правки. */
+  const scheduleAutosave = debounce(function () {
+    if (!state.dirty || state.drag) return;
+    saveScheme(true);
+  }, 2500);
+
   async function saveScheme(silent) {
     state.scheme.view = {
       grid: state.grid,
@@ -2387,11 +2626,13 @@
         body: JSON.stringify({ scheme: state.scheme }),
       });
       state.scheme = record.scheme;
+      state.savedJson = contentSnapshot();
       markDirty(false);
-      if (!silent) toast('Схема сохранена');
+      if (!silent) toast('Схема сохранена', { type: 'ok' });
       return true;
     } catch (error) {
-      toast('Ошибка сохранения: ' + error.message);
+      if (silent) console.warn('Автосохранение не удалось:', error);
+      toast('Ошибка сохранения: ' + error.message, { type: 'error' });
       return false;
     }
   }
@@ -2402,16 +2643,24 @@
   }
 
   function menuAction(action) {
-    $('#menu-list').classList.add('hidden');
+    closeMenu();
     switch (action) {
       case 'export-svg':
-        ensureSaved().then(function () {
+        ensureSaved().then(function (ok) {
+          if (!ok) {
+            toast('Не удалось сохранить схему — экспорт SVG отменён', { type: 'error' });
+            return;
+          }
           window.location.href = '/api/schemes/' + state.schemeId
             + '/export.svg?frame=1&download=1';
         });
         break;
       case 'export-json':
-        ensureSaved().then(function () {
+        ensureSaved().then(function (ok) {
+          if (!ok) {
+            toast('Не удалось сохранить схему — экспорт JSON отменён', { type: 'error' });
+            return;
+          }
           window.location.href = '/api/schemes/' + state.schemeId + '/export.json';
         });
         break;
@@ -2431,7 +2680,13 @@
         exportSimuleduTz();
         break;
       case 'export-all':
-        window.location.href = '/api/export/all';
+        ensureSaved().then(function (ok) {
+          if (!ok) {
+            toast('Не удалось сохранить схему — экспорт отменён', { type: 'error' });
+            return;
+          }
+          window.location.href = '/api/export/all';
+        });
         break;
       case 'tables':
         openTables();
@@ -2442,39 +2697,84 @@
         break;
       case 'rebuild-sections':
         selectTab('sections');
-        refreshSections();
-        toast('Участки пересчитаны');
+        refreshSectionsNow().then(function (ok) {
+          if (ok) toast('Участки пересчитаны', { type: 'ok' });
+          else toast('Не удалось пересчитать участки: '
+            + (state.sectionsError || 'сервер недоступен'), { type: 'error' });
+        });
         break;
       case 'export-png':
         exportPng(2);
         break;
       case 'print': {
         const win = window.open('', '_blank');
-        ensureSaved().then(function () {
+        ensureSaved().then(function (ok) {
+          if (!ok) {
+            if (win) win.close();
+            toast('Не удалось сохранить схему — печать отменена', { type: 'error' });
+            return;
+          }
           if (win) win.location = '/print/' + state.schemeId;
-          else toast('Разрешите всплывающие окна для печати');
+          else toast('Разрешите всплывающие окна для печати', { type: 'warn' });
         });
         break;
       }
       case 'duplicate':
-        api('/api/schemes/' + state.schemeId + '/duplicate', { method: 'POST' })
-          .then(function (record) {
-            window.location.href = '/editor/' + record.id;
-          })
-          .catch(function (error) { toast(error.message); });
+        ensureSaved().then(function (ok) {
+          if (!ok) {
+            toast('Не удалось сохранить схему — дублирование отменено', { type: 'error' });
+            return;
+          }
+          api('/api/schemes/' + state.schemeId + '/duplicate', { method: 'POST' })
+            .then(function (record) {
+              window.location.href = '/editor/' + record.id;
+            })
+            .catch(function (error) { toast(error.message, { type: 'error' }); });
+        });
         break;
       case 'delete':
         if (!window.confirm('Удалить схему без возможности восстановления?')) return;
         api('/api/schemes/' + state.schemeId, { method: 'DELETE' })
-          .then(function () { window.location.href = '/schemes'; })
-          .catch(function (error) { toast(error.message); });
+          .then(function () {
+            state.dirty = false;
+            clearTimeout(toast._t);
+            window.location.href = '/schemes';
+          })
+          .catch(function (error) { toast(error.message, { type: 'error' }); });
         break;
       default:
         break;
     }
   }
 
+  function openMenu() {
+    const list = $('#menu-list');
+    const button = $('#btn-menu');
+    if (!list || !button) return;
+    list.classList.remove('hidden');
+    button.setAttribute('aria-expanded', 'true');
+    const first = list.querySelector('button[data-act]');
+    if (first) first.focus();
+  }
+
+  function closeMenu() {
+    const list = $('#menu-list');
+    const button = $('#btn-menu');
+    if (!list || !button) return;
+    list.classList.add('hidden');
+    button.setAttribute('aria-expanded', 'false');
+  }
+
   // ------------------------------------------------------------------ клавиши
+
+  function zoomBy(factor) {
+    const v = state.view;
+    const nw = clamp(v.w * factor, 6, 1200);
+    const nh = nw * (v.h / v.w);
+    const cx = v.x + v.w / 2;
+    const cy = v.y + v.h / 2;
+    setView(cx - nw / 2, cy - nh / 2, nw, nh);
+  }
 
   function onKeyDown(event) {
     const simuleduDialog = $('#simuledu-dialog');
@@ -2492,6 +2792,15 @@
         closeArduinoDialog();
       }
       return;
+    }
+    const menuList = $('#menu-list');
+    if (menuList && !menuList.classList.contains('hidden')) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu();
+        $('#btn-menu').focus();
+        return;
+      }
     }
     const target = event.target;
     const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
@@ -2511,13 +2820,24 @@
     }
 
     if (ctrl && event.key.toLowerCase() === 's') { event.preventDefault(); saveScheme(); return; }
+    if (ctrl && (event.key === '=' || event.key === '+')) {
+      event.preventDefault(); zoomBy(1 / 1.2); return;
+    }
+    if (ctrl && event.key === '-') { event.preventDefault(); zoomBy(1.2); return; }
+    if (ctrl && event.key === '0') { event.preventDefault(); fitView(); return; }
     if (ctrl && event.key.toLowerCase() === 'z') { event.preventDefault(); undo(); return; }
     if (ctrl && (event.key.toLowerCase() === 'y'
       || (event.shiftKey && event.key.toLowerCase() === 'z'))) {
       event.preventDefault(); redo(); return;
     }
-    if (ctrl && event.key.toLowerCase() === 'c') { copySelection(); return; }
-    if (ctrl && event.key.toLowerCase() === 'v') { pasteClipboard(); return; }
+    if (ctrl && event.key.toLowerCase() === 'c') {
+      if (state.selection.size) event.preventDefault();
+      copySelection(); return;
+    }
+    if (ctrl && event.key.toLowerCase() === 'v') {
+      if (state.clipboard.length) event.preventDefault();
+      pasteClipboard(); return;
+    }
     if (ctrl && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelection(); return; }
     if (ctrl && event.key.toLowerCase() === 'a') {
       event.preventDefault();
@@ -2526,9 +2846,15 @@
       return;
     }
 
+    if (event.key === 'Enter' && state.tool) {
+      // постановка выбранного инструмента в центр видимой области с клавиатуры
+      event.preventDefault();
+      placeElement(state.tool, [state.view.x + state.view.w / 2, state.view.y + state.view.h / 2]);
+      return;
+    }
+
     switch (event.key) {
       case 'Delete':
-      case 'Backspace':
         event.preventDefault(); deleteSelection(); break;
       case 'Escape':
         setTool(null);
@@ -2616,15 +2942,38 @@
         refreshArduinoPreview();
       });
     }
+    const zoomIn = $('#zoom-in');
+    if (zoomIn) zoomIn.addEventListener('click', function () { zoomBy(1 / 1.2); });
+    const zoomOut = $('#zoom-out');
+    if (zoomOut) zoomOut.addEventListener('click', function () { zoomBy(1.2); });
+    const zoomFit = $('#zoom-fit');
+    if (zoomFit) zoomFit.addEventListener('click', fitView);
+
     $('#btn-menu').addEventListener('click', function (event) {
       event.stopPropagation();
-      $('#menu-list').classList.toggle('hidden');
+      const list = $('#menu-list');
+      if (list.classList.contains('hidden')) openMenu(); else closeMenu();
+    });
+    $('#menu-list').addEventListener('keydown', function (event) {
+      const items = Array.prototype.slice.call(this.querySelectorAll('button[data-act]'));
+      const index = items.indexOf(document.activeElement);
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        items[(index + 1) % items.length].focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        items[(index - 1 + items.length) % items.length].focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault(); items[0].focus();
+      } else if (event.key === 'End') {
+        event.preventDefault(); items[items.length - 1].focus();
+      }
     });
     $('#menu-list').addEventListener('click', function (event) {
       const button = event.target.closest('button[data-act]');
       if (button) menuAction(button.dataset.act);
     });
-    document.addEventListener('click', function () { $('#menu-list').classList.add('hidden'); });
+    document.addEventListener('click', function () { closeMenu(); });
 
     $('#scheme-title').addEventListener('input', function () {
       state.scheme.meta.title = this.value;
@@ -2668,6 +3017,7 @@
     window.addEventListener('keyup', function (event) {
       if (event.code === 'Space') state.spaceDown = false;
     });
+    window.addEventListener('blur', function () { state.spaceDown = false; });
     window.addEventListener('resize', function () { renderGrid(); });
     window.addEventListener('beforeunload', function (event) {
       if (!state.dirty) return undefined;
@@ -2679,7 +3029,9 @@
 
   function selectTab(name) {
     document.querySelectorAll('#tabs button').forEach(function (button) {
-      button.classList.toggle('active', button.dataset.tab === name);
+      const active = button.dataset.tab === name;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     ['props', 'routes', 'sections', 'scheme', 'check', 'report'].forEach(function (tab) {
       $('#tab-' + tab).classList.toggle('hidden', tab !== name);
@@ -2708,8 +3060,26 @@
     }
     Rail.setCatalog(state.catalog);
     state.scheme = window.SCHEME_RECORD;
+    state.savedJson = contentSnapshot();
     state.grid = !!(state.scheme.view && state.scheme.view.grid);
     $('#btn-grid').classList.toggle('on', state.grid);
+
+    // восстановление черновика после закрытия окна или сбоя
+    let restoredDraft = false;
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey()) || 'null');
+      if (draft && draft.scheme
+        && JSON.stringify(draft.scheme) !== JSON.stringify(state.scheme)) {
+        const when = draft.at ? new Date(draft.at).toLocaleString('ru-RU') : 'неизвестно';
+        if (window.confirm('Найден несохранённый черновик от ' + when
+          + '. Восстановить его?')) {
+          state.scheme = draft.scheme;
+          restoredDraft = true;
+        } else {
+          clearDraft();
+        }
+      }
+    } catch (error) { /* черновик недоступен */ }
 
     buildPalette();
     bindUi();
@@ -2724,7 +3094,7 @@
     updateIssueBadge();
     runValidation();
     refreshSections();
-    markDirty(false);
+    if (restoredDraft) markDirty(true); else markDirty(false);
   }
 
   if (document.readyState === 'loading') {

@@ -17,8 +17,8 @@
   <div class="spacer"></div>
 
   <div class="tools">
-    <button id="btn-undo" class="icon-btn" title="Отменить (Ctrl+Z)">↶</button>
-    <button id="btn-redo" class="icon-btn" title="Повторить (Ctrl+Y)">↷</button>
+    <button id="btn-undo" class="icon-btn" title="Отменить (Ctrl+Z)" aria-label="Отменить">↶</button>
+    <button id="btn-redo" class="icon-btn" title="Повторить (Ctrl+Y)" aria-label="Повторить">↷</button>
     <button id="btn-fit" title="Показать всю схему (F)">⤢&nbsp;Всё</button>
     <button id="btn-grid" class="toggle on" title="Сетка (G)">Сетка</button>
     <button id="btn-sections" class="toggle on"
@@ -27,26 +27,28 @@
       Проверка&nbsp;<span id="issue-badge" class="badge">0</span>
     </button>
     <div class="menu-wrap">
-      <button id="btn-menu" title="Дополнительно">Ещё ▾</button>
-      <div id="menu-list" class="menu-list hidden">
-        <button data-act="tables">Таблицы зависимостей маршрутов…</button>
-        <button data-act="build-routes">Собрать маршруты автоматически</button>
-        <button data-act="rebuild-sections">Пересчитать участки пути</button>
+      <button id="btn-menu" title="Дополнительно" aria-haspopup="menu" aria-expanded="false">Ещё ▾</button>
+      <div id="menu-list" class="menu-list hidden" role="menu">
+        <div class="menu-label">Маршруты и участки</div>
+        <button data-act="tables" role="menuitem" tabindex="-1">Таблицы зависимостей маршрутов…</button>
+        <button data-act="build-routes" role="menuitem" tabindex="-1">Собрать маршруты автоматически</button>
+        <button data-act="rebuild-sections" role="menuitem" tabindex="-1">Пересчитать участки пути</button>
+        <div class="menu-label">Экспорт чертежа</div>
+        <button data-act="export-svg" role="menuitem" tabindex="-1">Скачать SVG (серверный рендер)</button>
+        <button data-act="export-png" role="menuitem" tabindex="-1">Скачать PNG</button>
+        <button data-act="export-json" role="menuitem" tabindex="-1">Скачать JSON схемы</button>
+        <button data-act="print" role="menuitem" tabindex="-1">Печать / PDF</button>
+        <div class="menu-label">Arduino и SimulEDU</div>
+        <button data-act="view-arduino" role="menuitem" tabindex="-1">Просмотреть Arduino-код…</button>
+        <button data-act="export-arduino" role="menuitem" tabindex="-1">Скачать Arduino-скетч (.ino)</button>
+        <button data-act="export-arduino-zip" role="menuitem" tabindex="-1">Скачать Arduino-проект (ZIP с библиотеками)</button>
+        <button data-act="view-simuledu-tz" role="menuitem" tabindex="-1">Просмотреть ТЗ для SimulEDU…</button>
+        <button data-act="export-simuledu-tz" role="menuitem" tabindex="-1">Скачать ТЗ для SimulEDU (JSON)</button>
+        <div class="menu-label">Проект</div>
+        <button data-act="duplicate" role="menuitem" tabindex="-1">Дублировать схему</button>
+        <button data-act="export-all" role="menuitem" tabindex="-1">Экспорт всех схем (JSON)</button>
         <hr>
-        <button data-act="export-svg">Скачать SVG (серверный рендер)</button>
-        <button data-act="export-png">Скачать PNG</button>
-        <button data-act="export-json">Скачать JSON схемы</button>
-        <button data-act="export-arduino">Скачать Arduino-скетч (.ino)</button>
-        <button data-act="export-arduino-zip">Скачать Arduino-проект (ZIP с библиотеками)</button>
-        <button data-act="view-arduino">Просмотреть Arduino-код…</button>
-        <button data-act="export-simuledu-tz">Скачать ТЗ для SimulEDU (JSON)</button>
-        <button data-act="view-simuledu-tz">Просмотреть ТЗ для SimulEDU…</button>
-        <button data-act="print">Печать / PDF</button>
-        <hr>
-        <button data-act="duplicate">Дублировать схему</button>
-        <button data-act="export-all">Экспорт всех схем (JSON)</button>
-        <hr>
-        <button data-act="delete" class="danger">Удалить схему</button>
+        <button data-act="delete" class="danger" role="menuitem" tabindex="-1">Удалить схему</button>
       </div>
     </div>
     <button id="btn-save" class="primary" title="Сохранить (Ctrl+S)">Сохранить</button>
@@ -68,11 +70,19 @@
   <section class="board-wrap">
     <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
     <div class="hud">
-      <span id="hud-zoom">100%</span>
+      <span id="hud-tool" class="hud-tool"></span>
+      <span class="hud-zoom">
+        <button id="zoom-out" class="hud-btn" type="button" title="Уменьшить (Ctrl+−)"
+                aria-label="Уменьшить масштаб">−</button>
+        <span id="hud-zoom">100%</span>
+        <button id="zoom-in" class="hud-btn" type="button" title="Увеличить (Ctrl+=)"
+                aria-label="Увеличить масштаб">+</button>
+        <button id="zoom-fit" class="hud-btn" type="button" title="Показать всю схему (F)">Всё</button>
+      </span>
       <span id="hud-pos">0; 0</span>
       <span id="hud-sel">ничего не выбрано</span>
     </div>
-    <div id="toast" class="toast"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <div id="drop-hint" class="drop-hint">Кликните по полю, чтобы поставить элемент</div>
   </section>
 
@@ -129,13 +139,13 @@
   </div>
 
   <aside class="panel inspector-panel">
-    <div class="tabs" id="tabs">
-      <button data-tab="props" class="active">Свойства</button>
-      <button data-tab="routes">Маршруты</button>
-      <button data-tab="sections">Участки</button>
-      <button data-tab="scheme">Схема</button>
-      <button data-tab="check">Проверка</button>
-      <button data-tab="report">Ведомости</button>
+    <div class="tabs" id="tabs" role="tablist">
+      <button data-tab="props" class="active" role="tab" aria-selected="true">Свойства</button>
+      <button data-tab="routes" role="tab" aria-selected="false">Маршруты</button>
+      <button data-tab="sections" role="tab" aria-selected="false">Участки</button>
+      <button data-tab="scheme" role="tab" aria-selected="false">Схема</button>
+      <button data-tab="check" role="tab" aria-selected="false">Проверка</button>
+      <button data-tab="report" role="tab" aria-selected="false">Ведомости</button>
     </div>
     <div class="tab-body" id="tab-props"></div>
     <div class="tab-body hidden" id="tab-routes"></div>

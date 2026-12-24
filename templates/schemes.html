@@ -9,7 +9,7 @@
     <span class="brand-text">Конструктор путевых схем</span>
   </span>
   <div class="spacer"></div>
-  <button id="btn-test-station" title="3 пути, 3 стрелки, 3 светофора">+ Тестовая станция (3/3/3)</button>
+  <button id="btn-test-station" title="3 пути, 3 стрелки, 3 светофора">+ Демо-станция (3 пути)</button>
   <button id="btn-new" class="primary">+ Новая схема</button>
 </header>
 
@@ -20,15 +20,31 @@
     затем выгрузите её в SVG, PNG или распечатайте.
   </p>
 
+  <div class="list-tools {% if not schemes %}hidden{% endif %}" id="list-tools">
+    <input id="scheme-search" type="search" placeholder="Поиск по названию, станции или коду…"
+           aria-label="Поиск схем" spellcheck="false">
+    <select id="scheme-sort" aria-label="Сортировка схем">
+      <option value="updated-desc">Сначала изменённые</option>
+      <option value="title-asc">По названию</option>
+      <option value="updated-asc">Сначала старые</option>
+    </select>
+    <span id="list-count" class="muted"></span>
+  </div>
+
   <div id="scheme-list" class="scheme-list">
     {% for item in schemes %}
-    <article class="scheme-card" data-id="{{ item.id }}">
+    <article class="scheme-card" data-id="{{ item.id }}"
+             data-title="{{ item.title or 'Без названия' }}"
+             data-station="{{ item.station or '' }}"
+             data-code="{{ item.code or '' }}"
+             data-updated="{{ item.updated_at }}">
       <a class="scheme-card-main" href="{{ url_for('editor', scheme_id=item.id) }}">
         <h2>{{ item.title or 'Без названия' }}</h2>
         <p class="meta">
           {% if item.station %}<span>Станция: <b>{{ item.station }}</b></span>{% endif %}
           {% if item.code %}<span>Код ЕСР: <b>{{ item.code }}</b></span>{% endif %}
-          <span>Изменена: {{ item.updated_at[:16].replace('T', ' ') }} UTC</span>
+          <span>Изменена: <time class="local-time"
+            data-utc="{{ item.updated_at }}">{{ item.updated_at[:16].replace('T', ' ') }} UTC</time></span>
         </p>
       </a>
       <div class="scheme-card-actions">
@@ -47,9 +63,33 @@
     <p>Создайте первую схему — сервер сразу загрузит демонстрационную станцию,
        если база пуста.</p>
     <button class="primary" id="btn-new-2">+ Создать схему</button>
-    <button id="btn-test-station-2">+ Тестовая станция (3/3/3)</button>
+    <button id="btn-test-station-2">+ Демо-станция (3 пути)</button>
   </div>
 </main>
+
+<div id="toast" class="toast list-toast" role="status" aria-live="polite"></div>
+
+<div id="new-scheme-dialog" class="modal hidden" role="dialog" aria-modal="true"
+     aria-labelledby="new-scheme-title">
+  <div class="modal-card small-modal">
+    <div class="modal-head">
+      <h2 id="new-scheme-title">Новая схема</h2>
+      <div class="spacer"></div>
+      <button id="new-scheme-close" type="button" title="Закрыть (Esc)" aria-label="Закрыть">×</button>
+    </div>
+    <form id="new-scheme-form" class="modal-body">
+      <div class="field">
+        <label for="new-scheme-name">Название схемы</label>
+        <input id="new-scheme-name" type="text" spellcheck="false"
+               value="Схема станции" maxlength="120">
+      </div>
+      <div class="btn-row">
+        <button type="submit" class="primary">Создать</button>
+        <button type="button" id="new-scheme-cancel">Отмена</button>
+      </div>
+    </form>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
