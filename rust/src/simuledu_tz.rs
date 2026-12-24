@@ -174,12 +174,10 @@ struct GroupInfo {
 
 fn servos_and_toggles(plan: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut servos = Vec::new();
-    let mut ids: Vec<Value> = Vec::new();
     for arrow in arr_slice(plan, "arrows") {
         let index = iv(arrow, "index", 0);
         let number = field_py_str(arrow, "number", "");
         let sid = format!("servo_{}", index + 1);
-        ids.push(Value::String(sid.clone()));
         let str_angle = iv(arrow, "strAngle", 0);
         let trn_angle = iv(arrow, "trnAngle", 0);
         servos.push(json!({
@@ -205,36 +203,8 @@ fn servos_and_toggles(plan: &Value) -> (Vec<Value>, Vec<Value>) {
         }));
     }
 
-    let mut toggles = Vec::new();
-    if !servos.is_empty() {
-        if plan.get("swMode").and_then(Value::as_str) == Some("toggle") {
-            toggles.push(json!({
-                "id": "toggle_1",
-                "type": "toggle",
-                "name": "Общий переключатель стрелок",
-                "controller": "arduino_1",
-                "pin": plan.get("swPin").cloned().unwrap_or(Value::Null),
-                "mode": "INPUT_PULLUP",
-                "levels": {"HIGH": "plus", "LOW": "minus"},
-                "controls": ids,
-            }));
-        } else {
-            for arrow in arr_slice(plan, "arrows") {
-                let index = iv(arrow, "index", 0);
-                let sid = format!("servo_{}", index + 1);
-                toggles.push(json!({
-                    "id": format!("toggle_{}", index + 1),
-                    "type": "toggle",
-                    "name": format!("Переключатель стрелки №{}", field_py_str(arrow, "number", "")),
-                    "controller": "arduino_1",
-                    "pin": arrow.get("swPin").cloned().unwrap_or(Value::Null),
-                    "mode": "INPUT_PULLUP",
-                    "levels": {"HIGH": "plus", "LOW": "minus"},
-                    "controls": [sid],
-                }));
-            }
-        }
-    }
+    // Переключатели приходят из общего плана генератора Arduino
+    let toggles = arr_slice(plan, "toggles").to_vec();
     (servos, toggles)
 }
 

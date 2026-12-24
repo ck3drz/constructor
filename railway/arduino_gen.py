@@ -100,6 +100,103 @@ def _pin_number(value):
         return 0
 
 
+#: Направления сигналов устройств на выводах Arduino
+SIGNAL_INPUT = "INPUT"
+SIGNAL_OUTPUT = "OUTPUT"
+SIGNAL_I2C = "I2C"
+
+
+def _plan_toggles(plan):
+    """Перечень переключателей/входов управления стрелками плана.
+
+    Используется и генератором скетча, и ТЗ SimulEDU, чтобы описание
+    оборудования и прошивка строились по одному и тому же плану.
+    """
+    arrows = plan.get("arrows") or []
+    toggles = []
+    if not arrows:
+        return toggles
+    if plan.get("swMode") == "toggle":
+        pin = plan.get("swPin")
+        if pin is None:
+            return toggles
+        toggles.append({
+            "id": "toggle_1",
+            "type": "toggle",
+            "name": "Общий переключатель стрелок",
+            "controller": "arduino_1",
+            "pin": pin,
+            "mode": "INPUT_PULLUP",
+            "levels": {"HIGH": "plus", "LOW": "minus"},
+            "controls": ["servo_%d" % (arrow["index"] + 1) for arrow in arrows],
+        })
+    else:
+        for arrow in arrows:
+            toggles.append({
+                "id": "toggle_%d" % (arrow["index"] + 1),
+                "type": "toggle",
+                "name": "Переключатель стрелки №%s" % arrow["number"],
+                "controller": "arduino_1",
+                "pin": arrow["swPin"],
+                "mode": "INPUT_PULLUP",
+                "levels": {"HIGH": "plus", "LOW": "minus"},
+                "controls": ["servo_%d" % (arrow["index"] + 1)],
+            })
+    return toggles
+
+
+def _collect_pin_usage(plan):
+    """Все назначения выводов плана: пин -> [(направление, устройство)]."""
+    usage = {}
+
+    def add(pin, direction, device):
+        usage.setdefault(int(pin), []).append((direction, device))
+
+    for arrow in plan.get("arrows") or []:
+        number = arrow.get("number") or (arrow.get("index", 0) + 1)
+        add(arrow["servoPin"], SIGNAL_OUTPUT,
+            "сервопривод стрелки %s" % number)
+    for toggle in plan.get("toggles") or []:
+        add(toggle["pin"], SIGNAL_INPUT,
+            toggle.get("name") or toggle.get("id") or "переключатель")
+    for signal in plan.get("signals") or []:
+        for lamp in signal.get("lamps") or []:
+            if lamp.get("mode") == "arduino":
+                add(lamp["pin"], SIGNAL_OUTPUT,
+                    "огонь %d светофора %s"
+                    % (lamp.get("lamp", 0), signal.get("label", "?")))
+    if plan.get("pcfModules"):
+        add(18, SIGNAL_I2C, "I2C SDA (PCF8574)")
+        add(19, SIGNAL_I2C, "I2C SCL (PCF8574)")
+    return usage
+
+
+def _validate_plan_pins(plan):
+    """Проверяет все пины плана на конфликты устройств.
+
+    Один и тот же пин не может одновременно использоваться устройствами,
+    которым нужны разные типы сигнала (например, INPUT переключателя и
+    OUTPUT светодиода/сервопривода), а также несколькими однотипными
+    устройствами.
+    """
+    usage = _collect_pin_usage(plan)
+    for pin in sorted(usage):
+        items = usage[pin]
+        _validate_pin(pin, "назначение пина")
+        if len(items) <= 1:
+            continue
+        directions = {direction for direction, _ in items}
+        details = "; ".join("%s — %s" % (device, direction)
+                            for direction, device in items)
+        if SIGNAL_INPUT in directions and SIGNAL_OUTPUT in directions:
+            raise ArduinoGenError(
+                "Конфликт пинов: на пине %d одновременно требуются INPUT и "
+                "OUTPUT: %s" % (pin, details))
+        raise ArduinoGenError(
+            "Пин %d занят несколькими устройствами: %s" % (pin, details))
+    return usage
+
+
 def _validate_pin(pin, label):
     if pin in RESERVED_PINS:
         raise ArduinoGenError(
@@ -483,7 +580,7 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
         })
 
     signal_plan = plan_signals(scheme, used, signal_mode=signal_mode)
-    return {
+    plan = {
         "swMode": sw_mode,
         "swPin": common_sw_pin,
         "signalMode": signal_mode,
@@ -492,6 +589,9 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
         "arrows": arrows,
         "warnings": warnings + signal_plan["warnings"],
     }
+    plan["toggles"] = _plan_toggles(plan)
+    _validate_plan_pins(plan)
+    return plan
 
 
 def _pin_lines(plan):
@@ -877,6 +977,7 @@ def generate(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
         "signals": plan["signals"],
         "pcfModules": plan["pcfModules"],
         "arrows": plan["arrows"],
+        "toggles": plan.get("toggles", []),
         "warnings": plan["warnings"],
         "filename": title + ".ino",
     }

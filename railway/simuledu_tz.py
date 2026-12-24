@@ -121,10 +121,8 @@ def _plan_devices(scheme, sw_mode):
 
 def _servos_and_toggles(plan):
     servos = []
-    ids = []
     for arrow in plan["arrows"]:
         sid = "servo_%d" % (arrow["index"] + 1)
-        ids.append(sid)
         servos.append({
             "id": sid,
             "type": "servo",
@@ -147,31 +145,8 @@ def _servos_and_toggles(plan):
             },
         })
 
-    toggles = []
-    if servos:
-        if plan["swMode"] == "toggle":
-            toggles.append({
-                "id": "toggle_1",
-                "type": "toggle",
-                "name": "Общий переключатель стрелок",
-                "controller": "arduino_1",
-                "pin": plan["swPin"],
-                "mode": "INPUT_PULLUP",
-                "levels": {"HIGH": "plus", "LOW": "minus"},
-                "controls": ids,
-            })
-        else:
-            for arrow in plan["arrows"]:
-                toggles.append({
-                    "id": "toggle_%d" % (arrow["index"] + 1),
-                    "type": "toggle",
-                    "name": "Переключатель стрелки №%s" % arrow["number"],
-                    "controller": "arduino_1",
-                    "pin": arrow["swPin"],
-                    "mode": "INPUT_PULLUP",
-                    "levels": {"HIGH": "plus", "LOW": "minus"},
-                    "controls": ["servo_%d" % (arrow["index"] + 1)],
-                })
+    # Переключатели приходят из общего плана генератора Arduino
+    toggles = list(plan.get("toggles") or [])
     return servos, toggles
 
 

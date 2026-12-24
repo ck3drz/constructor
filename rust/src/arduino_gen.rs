@@ -4,7 +4,7 @@
 //! `stationProgrammer/ArduinoStationBase` (константы `ARR_COUNT`/`KEY`/`INIT_KEY`,
 //! структура `arrowInf`, массивы `arrs[]` и объекты `arrow`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -390,6 +390,133 @@ fn disp_number(numbers: &[String], index: usize) -> String {
     }
 }
 
+/// Направления сигналов устройств на выводах Arduino
+const SIGNAL_INPUT: &str = "INPUT";
+const SIGNAL_OUTPUT: &str = "OUTPUT";
+const SIGNAL_I2C: &str = "I2C";
+
+/// Перечень переключателей/входов управления стрелками плана.
+fn plan_toggles(plan: &Value) -> Vec<Value> {
+    let arrows = arr(plan, "arrows");
+    let mut toggles = Vec::new();
+    if arrows.is_empty() {
+        return toggles;
+    }
+    if sv(plan, "swMode") == "toggle" {
+        let pin = match plan.get("swPin") {
+            Some(v) if !v.is_null() => v.clone(),
+            _ => return toggles,
+        };
+        let controls: Vec<Value> = arrows
+            .iter()
+            .map(|arrow| Value::String(format!("servo_{}", iv(arrow, "index") + 1)))
+            .collect();
+        toggles.push(json!({
+            "id": "toggle_1",
+            "type": "toggle",
+            "name": "Общий переключатель стрелок",
+            "controller": "arduino_1",
+            "pin": pin,
+            "mode": "INPUT_PULLUP",
+            "levels": {"HIGH": "plus", "LOW": "minus"},
+            "controls": controls,
+        }));
+    } else {
+        for arrow in arrows {
+            let index = iv(arrow, "index");
+            toggles.push(json!({
+                "id": format!("toggle_{}", index + 1),
+                "type": "toggle",
+                "name": format!("Переключатель стрелки №{}", field_py_str(arrow, "number", "")),
+                "controller": "arduino_1",
+                "pin": arrow.get("swPin").cloned().unwrap_or(Value::Null),
+                "mode": "INPUT_PULLUP",
+                "levels": {"HIGH": "plus", "LOW": "minus"},
+                "controls": [format!("servo_{}", index + 1)],
+            }));
+        }
+    }
+    toggles
+}
+
+/// Проверяет все пины плана на конфликты устройств.
+///
+/// Один пин не может одновременно обслуживать устройства с разными типами
+/// сигнала (например, INPUT переключателя и OUTPUT светодиода/сервопривода),
+/// а также несколько однотипных устройств.
+fn validate_plan_pins(plan: &Value) -> Result<(), String> {
+    let mut usage: BTreeMap<i32, Vec<(&'static str, String)>> = BTreeMap::new();
+
+    let mut add = |pin: i32, direction: &'static str, device: String| {
+        usage.entry(pin).or_default().push((direction, device));
+    };
+
+    for arrow in arr(plan, "arrows") {
+        let number = field_py_str(arrow, "number", "");
+        let number = if number.is_empty() {
+            (iv(arrow, "index") + 1).to_string()
+        } else {
+            number
+        };
+        add(
+            iv(arrow, "servoPin") as i32,
+            SIGNAL_OUTPUT,
+            format!("сервопривод стрелки {}", number),
+        );
+    }
+    for toggle in arr(plan, "toggles") {
+        let device = match toggle.get("name") {
+            Some(v) if py_truthy(Some(v)) => py_str(v),
+            _ => match toggle.get("id") {
+                Some(v) if py_truthy(Some(v)) => py_str(v),
+                _ => "переключатель".to_string(),
+            },
+        };
+        add(iv(toggle, "pin") as i32, SIGNAL_INPUT, device);
+    }
+    for signal in arr(plan, "signals") {
+        let label = field_py_str(signal, "label", "?");
+        for lamp in arr(signal, "lamps") {
+            if sv(lamp, "mode") == "arduino" {
+                add(
+                    iv(lamp, "pin") as i32,
+                    SIGNAL_OUTPUT,
+                    format!("огонь {} светофора {}", iv(lamp, "lamp"), label),
+                );
+            }
+        }
+    }
+    if !arr(plan, "pcfModules").is_empty() {
+        add(18, SIGNAL_I2C, "I2C SDA (PCF8574)".to_string());
+        add(19, SIGNAL_I2C, "I2C SCL (PCF8574)".to_string());
+    }
+
+    for (pin, items) in usage {
+        validate_pin(pin, "назначение пина")?;
+        if items.len() <= 1 {
+            continue;
+        }
+        let has_input = items.iter().any(|(direction, _)| *direction == SIGNAL_INPUT);
+        let has_output = items.iter().any(|(direction, _)| *direction == SIGNAL_OUTPUT);
+        let details = items
+            .iter()
+            .map(|(direction, device)| format!("{} — {}", device, direction))
+            .collect::<Vec<_>>()
+            .join("; ");
+        if has_input && has_output {
+            return Err(format!(
+                "Конфликт пинов: на пине {} одновременно требуются INPUT и OUTPUT: {}",
+                pin, details
+            ));
+        }
+        return Err(format!(
+            "Пин {} занят несколькими устройствами: {}",
+            pin, details
+        ));
+    }
+    Ok(())
+}
+
 /// План генерации: стрелки, светофоры (LayoutSigns), пины и EEPROM.
 ///
 /// `sw_mode`: `"toggle"` — общий переключатель, `"per-arrow"` — свой у каждой
@@ -572,7 +699,7 @@ pub fn plan_station(
         .cloned()
         .unwrap_or_default();
     warnings.extend(signal_warnings.iter().filter_map(|w| w.as_str()).map(str::to_string));
-    Ok(json!({
+    let mut plan = json!({
         "swMode": sw_mode,
         "swPin": common_sw_pin,
         "signalMode": signal_mode,
@@ -580,7 +707,13 @@ pub fn plan_station(
         "pcfModules": signal_plan.get("pcfModules").cloned().unwrap_or(Value::Null),
         "arrows": arrows,
         "warnings": warnings,
-    }))
+    });
+    let toggles = plan_toggles(&plan);
+    if let Some(obj) = plan.as_object_mut() {
+        obj.insert("toggles".to_string(), Value::Array(toggles));
+    }
+    validate_plan_pins(&plan)?;
+    Ok(plan)
 }
 
 // --- Построение текста скетча ---
@@ -1191,6 +1324,7 @@ pub fn generate(
         "signals": plan.get("signals").cloned().unwrap_or(Value::Null),
         "pcfModules": plan.get("pcfModules").cloned().unwrap_or(Value::Null),
         "arrows": plan.get("arrows").cloned().unwrap_or(Value::Null),
+        "toggles": plan.get("toggles").cloned().unwrap_or(Value::Null),
         "warnings": plan.get("warnings").cloned().unwrap_or(Value::Null),
         "filename": format!("{}.ino", title),
     }))
