@@ -64,6 +64,43 @@ mod sqlite {
         fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
     }
 
+    // На Linux и других Unix-системах система предоставляет libsqlite3;
+    // линкуемся с ней напрямую (в CI ставится libsqlite3-dev / sqlite-devel).
+    #[cfg(not(windows))]
+    #[link(name = "sqlite3")]
+    extern "system" {
+        fn sqlite3_open(filename: *const c_char, db: *mut *mut c_void) -> c_int;
+        fn sqlite3_close(db: *mut c_void) -> c_int;
+        fn sqlite3_errmsg(db: *mut c_void) -> *const c_char;
+        fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
+        fn sqlite3_exec(
+            db: *mut c_void,
+            sql: *const c_char,
+            callback: *mut c_void,
+            arg: *mut c_void,
+            errmsg: *mut *mut c_char,
+        ) -> c_int;
+        fn sqlite3_prepare_v2(
+            db: *mut c_void,
+            sql: *const c_char,
+            n: c_int,
+            stmt: *mut *mut c_void,
+            tail: *mut *const c_char,
+        ) -> c_int;
+        fn sqlite3_step(stmt: *mut c_void) -> c_int;
+        fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
+        fn sqlite3_bind_text(
+            stmt: *mut c_void,
+            index: c_int,
+            text: *const c_char,
+            n: c_int,
+            destructor: isize,
+        ) -> c_int;
+        fn sqlite3_column_text(stmt: *mut c_void, col: c_int) -> *const c_char;
+        fn sqlite3_column_bytes(stmt: *mut c_void, col: c_int) -> c_int;
+        fn sqlite3_changes(db: *mut c_void) -> c_int;
+    }
+
     pub struct Api {
         pub open: OpenFn,
         pub close: CloseFn,
@@ -84,7 +121,22 @@ mod sqlite {
 
     fn load() -> Result<Api, String> {
         #[cfg(not(windows))]
-        return Err("SQLite FFI-загрузчик реализован для Windows (winsqlite3.dll)".into());
+        {
+            return Ok(Api {
+                open: sqlite3_open,
+                close: sqlite3_close,
+                errmsg: sqlite3_errmsg,
+                busy_timeout: sqlite3_busy_timeout,
+                exec: sqlite3_exec,
+                prepare_v2: sqlite3_prepare_v2,
+                step: sqlite3_step,
+                finalize: sqlite3_finalize,
+                bind_text: sqlite3_bind_text,
+                column_text: sqlite3_column_text,
+                column_bytes: sqlite3_column_bytes,
+                changes: sqlite3_changes,
+            });
+        }
         #[cfg(windows)]
         unsafe {
             let dll = CString::new("winsqlite3.dll").unwrap();
