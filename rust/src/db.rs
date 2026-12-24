@@ -68,7 +68,7 @@ mod sqlite {
     // линкуемся с ней напрямую (в CI ставится libsqlite3-dev / sqlite-devel).
     #[cfg(not(windows))]
     #[link(name = "sqlite3")]
-    extern "C" {
+    extern "system" {
         fn sqlite3_open(filename: *const c_char, db: *mut *mut c_void) -> c_int;
         fn sqlite3_close(db: *mut c_void) -> c_int;
         fn sqlite3_errmsg(db: *mut c_void) -> *const c_char;
