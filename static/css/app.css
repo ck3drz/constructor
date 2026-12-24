@@ -45,7 +45,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 8px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
@@ -70,7 +71,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: transparent;
   border-radius: var(--radius);
   padding: 6px 10px;
-  min-width: 220px;
+  min-width: 150px;
+  flex: 0 1 260px;
   max-width: 460px;
   font-weight: 600;
 }
@@ -86,7 +88,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .dirty-dot.on { opacity: 1; }
 
-.tools { display: flex; align-items: center; gap: 6px; }
+.tools { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
 button, .btn {
   border: 1px solid var(--line);
@@ -164,6 +166,14 @@ button.toggle.on { background: #e8f1fe; border-color: #b6d2fb; color: var(--acce
 }
 .menu-list button:hover { background: #f2f6fb; }
 .menu-list hr { border: none; border-top: 1px solid var(--line-soft); margin: 5px 0; }
+.menu-label {
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+}
 
 /* -------------------------------------------------------------- рабочая зона */
 
@@ -197,7 +207,7 @@ button.toggle.on { background: #e8f1fe; border-color: #b6d2fb; color: var(--acce
 .palette-group { margin-bottom: 12px; }
 .palette-group h4 {
   margin: 4px 6px 6px;
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: .06em;
   color: var(--muted);
@@ -225,7 +235,7 @@ button.toggle.on { background: #e8f1fe; border-color: #b6d2fb; color: var(--acce
 .palette-foot {
   border-top: 1px solid var(--line-soft);
   padding: 8px 10px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.6;
 }
@@ -257,15 +267,22 @@ kbd {
   left: 12px;
   bottom: 12px;
   display: flex;
-  gap: 14px;
-  font-size: 11.5px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  max-width: calc(100% - 24px);
+  font-size: 12px;
   color: var(--muted);
-  background: rgba(255, 255, 255, .9);
+  background: rgba(255, 255, 255, .92);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 4px 10px;
-  pointer-events: none;
+  padding: 3px 8px;
+  pointer-events: auto;
 }
+.hud-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.hud-btn { padding: 2px 7px; font-size: 12px; border-radius: 5px; }
+.hud-tool { color: var(--accent-dark); font-weight: 600; }
+.hud-tool:empty { display: none; }
 
 .drop-hint {
   position: absolute;
@@ -290,14 +307,37 @@ kbd {
   color: #fff;
   padding: 8px 16px;
   border-radius: 20px;
-  font-size: 12.5px;
+  font-size: 13px;
   opacity: 0;
   pointer-events: none;
   transition: opacity .2s, transform .2s;
   max-width: 70%;
   text-align: center;
+  z-index: 30;
 }
-.toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
+.toast.show { opacity: .97; transform: translateX(-50%) translateY(0); }
+.toast.ok { background: #14683c; }
+.toast.error { background: #8f2a1e; }
+.toast.warn { background: #7a5600; }
+.toast.action {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 18px;
+  text-align: left;
+}
+.toast-action {
+  border: 1px solid rgba(255, 255, 255, .55);
+  background: transparent;
+  color: #fff;
+  border-radius: 14px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.toast-action:hover { background: rgba(255, 255, 255, .18); border-color: #fff; }
+.toast.list-toast { position: fixed; z-index: 60; }
 
 /* ------------------------------------------------------------ Arduino-код */
 
@@ -380,15 +420,18 @@ kbd {
   display: flex;
   border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 .tabs button {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   border: none;
   border-radius: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  padding: 9px 4px;
+  padding: 9px 6px;
   font-size: 12.5px;
+  white-space: nowrap;
   color: var(--muted);
 }
 .tabs button:hover { background: #f7f9fc; }
@@ -631,10 +674,12 @@ table.matrix th.dep-number { text-align: center; min-width: 30px; }
 }
 .dep-inspector { margin-bottom: 14px; }
 
-table.dep-table { width: auto; font-size: 11.5px; }
-table.dep-table th, table.dep-table td { padding: 2px 4px; }
+table.dep-table { width: auto; font-size: 12.5px; }
+table.dep-table th, table.dep-table td { padding: 2px 5px; }
 table.dep-table thead th {
-  position: static;
+  position: sticky;
+  top: 0;
+  z-index: 2;
   text-align: center;
   white-space: nowrap;
   background: #f4f7fb;
@@ -644,7 +689,7 @@ table.dep-table thead th.group-head { background: #e8eef6; }
 table.dep-table td.group-cell {
   background: #f8fafc;
   font-weight: 600;
-  font-size: 11px;
+  font-size: 12px;
   text-align: center;
   vertical-align: middle;
   white-space: nowrap;
@@ -674,7 +719,7 @@ table.dep-table th.section-head {
   background: #eef7f1;
   white-space: nowrap;
 }
-table.dep-table td.section-cell { color: #b9c6d4; font-weight: 400; }
+table.dep-table td.section-cell { color: #5f6f82; font-weight: 400; }
 table.dep-table td.section-cell.filled {
   color: #0b6b3a;
   background: #eef7f1;
@@ -686,7 +731,7 @@ table.dep-table input {
   background: transparent;
   border-radius: 4px;
   padding: 1px 3px;
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 table.dep-table input:hover { border-color: var(--line); }
 table.dep-table input:focus { outline: none; border-color: var(--accent); background: #fff; }
@@ -725,7 +770,7 @@ table.dep-table input:focus { outline: none; border-color: var(--accent); backgr
   font-size: 11px;
 }
 .route-form { border-top: 1px solid var(--line-soft); margin-top: 10px; padding-top: 10px; }
-.hint-row { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
+.hint-row { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
 
 /* -------------------------------------------------------------------- печать */
 
@@ -773,7 +818,7 @@ table.matrix-print td {
 }
 table.matrix-print td.cell-plus { color: var(--ok); }
 table.matrix-print td.cell-minus { color: var(--danger); }
-table.matrix-print td.cell-empty { color: #cbd5e1; font-weight: 400; }
+table.matrix-print td.cell-empty { color: #6b7c93; font-weight: 400; }
 
 /* --- таблица основных маршрутов в печатной форме --- */
 table.dep-print { font-size: 10.5px; }
@@ -806,7 +851,56 @@ table.dep-print td.section { color: #0b6b3a; min-width: 14px; }
   tr { page-break-inside: avoid; }
 }
 
+/* --- доработки UX: фокус, модалки списка, поиск, доступность --- */
+
+button:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible,
+.route-item:focus-visible, .issue:focus-visible, .palette-item:focus-visible,
+.tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.field input:focus-visible, .field select:focus-visible, .field textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.small-modal { width: min(440px, 92vw); }
+.modal-body { padding: 14px 16px 16px; }
+.modal-body .btn-row { margin-top: 6px; }
+
+.list-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.list-tools input[type=search] {
+  flex: 1 1 220px;
+  max-width: 420px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  background: #fff;
+}
+.list-tools select {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 7px 8px;
+  background: #fff;
+}
+.list-tools .muted { font-size: 12.5px; }
+
+.issue-link { color: var(--accent-dark); font-weight: 600; text-decoration: none; }
+.issue-link:hover { text-decoration: underline; }
+
+.route-item { cursor: pointer; }
+.route-item:focus-visible { outline-offset: 2px; }
+
 @media (max-width: 1100px) {
-  .palette-panel { width: 190px; }
-  .inspector-panel { width: 270px; }
+  .palette-panel { width: 176px; }
+  .inspector-panel { width: 250px; }
+  .palette-foot { display: none; }
 }

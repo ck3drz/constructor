@@ -36,12 +36,17 @@
     return data;
   }
 
-  function toast(message) {
+  function toast(message, options) {
+    options = options || {};
     const node = $('#toast');
+    if (!node) return;
     node.textContent = message;
+    node.classList.remove('show', 'error', 'ok', 'warn');
+    if (options.type) node.classList.add(options.type);
     node.classList.add('show');
     clearTimeout(toast._t);
-    toast._t = setTimeout(function () { node.classList.remove('show'); }, 2400);
+    toast._t = setTimeout(function () { node.classList.remove('show'); },
+      options.type === 'error' ? 5000 : 2600);
   }
 
   function markDirty(flag) {
@@ -49,6 +54,7 @@
     const node = $('#tables-state');
     node.textContent = flag ? 'есть несохранённые изменения' : 'сохранено';
     node.classList.toggle('dirty', flag);
+    if (flag) scheduleAutosave();
   }
 
   function el(tag, className, text) {
@@ -71,11 +77,12 @@
     return node;
   }
 
-  function input(value, onChange, size) {
+  function input(value, onChange, size, focusKey) {
     const node = document.createElement('input');
     node.type = 'text';
     node.value = value === undefined || value === null ? '' : value;
     if (size) node.size = size;
+    if (focusKey) node.dataset.fk = focusKey;
     node.addEventListener('input', function () { onChange(node.value); });
     return node;
   }
@@ -139,9 +146,9 @@
     window.Rail.renderDependencyTable(wrap, state.report.dependencyTable, {
       scheme: state.scheme,
       editable: true,
-      onChange: function () {
+      onChange: function (value, options) {
         markDirty(true);
-        scheduleStructure();
+        if (options && options.immediate) scheduleStructure();
       },
     });
     host.appendChild(wrap);
@@ -185,15 +192,14 @@
     rows.forEach(function (row) {
       const tr = el('tr');
       const nameCell = el('td');
-      const nameInput = input(row.name, function () { /* сохранение по change */ }, 8);
-      nameInput.addEventListener('change', function () {
+      const nameInput = input(row.name, function (value) {
         state.scheme.sectionNames = state.scheme.sectionNames || {};
-        const value = nameInput.value.trim();
-        if (value) state.scheme.sectionNames[row.id] = value;
+        const trimmed = value.trim();
+        if (trimmed) state.scheme.sectionNames[row.id] = trimmed;
         else delete state.scheme.sectionNames[row.id];
         markDirty(true);
-        scheduleStructure();
-      });
+      }, 8, 'section:' + row.id + ':name');
+      nameInput.addEventListener('change', function () { scheduleStructure(); });
       nameCell.appendChild(nameInput);
       if (row.manual) nameCell.title = 'Имя задано вручную';
       tr.appendChild(nameCell);
@@ -305,7 +311,14 @@
       return;
     }
     issues.forEach(function (issue) {
-      wrap.appendChild(el('div', 'issue issue-' + issue.level, issue.message));
+      const node = el('div', 'issue issue-' + issue.level, issue.message);
+      if (issue.ids && issue.ids.length) {
+        const link = el('a', 'issue-link', 'Показать в редакторе');
+        link.href = '/editor/' + state.schemeId;
+        node.appendChild(document.createTextNode(' '));
+        node.appendChild(link);
+      }
+      wrap.appendChild(node);
     });
     host.appendChild(wrap);
   }
@@ -314,6 +327,15 @@
 
   function renderAll() {
     const root = $('#tables-root');
+    const active = document.activeElement;
+    const focusKey = active && active.dataset ? active.dataset.fk : null;
+    const caret = focusKey && typeof active.selectionStart === 'number'
+      ? active.selectionStart : null;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const oldWrap = root.querySelector('.dep-wrap');
+    const depScroll = oldWrap ? oldWrap.scrollLeft : 0;
+
     root.textContent = '';
     renderSummary(root);
     renderRoutes(root);
@@ -321,6 +343,19 @@
     renderBindings(root);
     renderHostility(root);
     renderIssues(root);
+
+    if (focusKey) {
+      const next = root.querySelector('[data-fk="' + focusKey + '"]');
+      if (next) {
+        next.focus();
+        if (caret !== null && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(caret, caret); } catch (error) { /* ignore */ }
+        }
+      }
+    }
+    const newWrap = root.querySelector('.dep-wrap');
+    if (newWrap && depScroll) newWrap.scrollLeft = depScroll;
+    window.scrollTo(scrollX, scrollY);
   }
 
   function debounce(fn, ms) {
@@ -332,6 +367,11 @@
   }
 
   const scheduleStructure = debounce(function () { syncStructure(); }, 900);
+
+  const scheduleAutosave = debounce(function () {
+    if (!state.dirty) return;
+    save(true);
+  }, 3000);
 
   async function syncStructure() {
     try {
@@ -345,12 +385,14 @@
         body: JSON.stringify({ scheme: state.scheme }),
       });
       renderAll();
+      return true;
     } catch (error) {
-      toast(error.message);
+      toast('Не удалось пересчитать таблицы: ' + error.message, { type: 'error' });
+      return false;
     }
   }
 
-  async function save() {
+  async function save(silent) {
     try {
       const record = await api('/api/schemes/' + state.schemeId, {
         method: 'PUT',
@@ -358,9 +400,10 @@
       });
       state.scheme = record.scheme;
       markDirty(false);
-      toast('Сохранено');
+      if (!silent) toast('Сохранено', { type: 'ok' });
     } catch (error) {
-      toast('Ошибка сохранения: ' + error.message);
+      if (silent) console.warn('Автосохранение не удалось:', error);
+      toast('Ошибка сохранения: ' + error.message, { type: 'error' });
     }
   }
 
@@ -380,27 +423,31 @@
       renderAll();
       markDirty(true);
       toast('Собрано маршрутов: ' + data.routes.length
-        + (data.stats.dropped ? ', отброшено вариантов: ' + data.stats.dropped : ''));
+        + (data.stats.dropped ? ', отброшено вариантов: ' + data.stats.dropped : ''),
+        { type: 'ok' });
     } catch (error) {
-      toast(error.message);
+      toast(error.message, { type: 'error' });
     }
   }
 
   async function refresh() {
-    try {
-      await syncStructure();
-      markDirty(true);
-      toast('Враждебность пересчитана');
-    } catch (error) {
-      toast(error.message);
-    }
+    const ok = await syncStructure();
+    if (!ok) return;
+    markDirty(true);
+    toast('Враждебность пересчитана', { type: 'ok' });
   }
 
   function bind() {
-    $('#btn-save').addEventListener('click', save);
+    $('#btn-save').addEventListener('click', function () { save(); });
     $('#btn-rebuild').addEventListener('click', rebuild);
     $('#btn-refresh').addEventListener('click', refresh);
     $('#btn-add-route').addEventListener('click', addRoute);
+    window.addEventListener('keydown', function (event) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        save();
+      }
+    });
     window.addEventListener('beforeunload', function (event) {
       if (!state.dirty) return undefined;
       event.preventDefault();

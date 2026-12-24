@@ -12,12 +12,16 @@ window.Rail = window.Rail || {};
     return node;
   }
 
-  function input(value, size, onChange) {
+  function input(value, size, onChange, focusKey) {
     const node = document.createElement('input');
     node.type = 'text';
     node.value = value === undefined || value === null ? '' : value;
     if (size) node.size = size;
-    node.addEventListener('input', function () { onChange(node.value); });
+    if (focusKey) node.dataset.fk = focusKey;
+    node.addEventListener('input', function () { onChange(node.value, { immediate: false }); });
+    node.addEventListener('change', function () {
+      onChange(node.value, { immediate: true });
+    });
     return node;
   }
 
@@ -43,8 +47,8 @@ window.Rail = window.Rail || {};
         return route.id === id;
       });
     };
-    const changed = function () {
-      if (options.onChange) options.onChange();
+    const changed = function (value, detail) {
+      if (options.onChange) options.onChange(value, detail || {});
     };
 
     const wrap = el('div', 'dep-wrap');
@@ -56,12 +60,14 @@ window.Rail = window.Rail || {};
 
     const nameHead = el('th', 'vhead', 'Наименование');
     nameHead.colSpan = 2;
+    nameHead.scope = 'colgroup';
     headTop.appendChild(nameHead);
 
     [['Номер маршрута', 7], ['Наименование маршрута', null], ['Литер светофора', null]]
       .forEach(function (pair) {
         const th = el('th', 'vhead', pair[0]);
         th.rowSpan = 2;
+        th.scope = 'col';
         if (pair[1]) th.style.minWidth = pair[1] + 'px';
         headTop.appendChild(th);
       });
@@ -114,10 +120,10 @@ window.Rail = window.Rail || {};
 
           const numberCell = el('td', 'dep-number');
           if (editable) {
-            numberCell.appendChild(input(row.number, 3, function (value) {
+            numberCell.appendChild(input(row.number, 3, function (value, detail) {
               const route = routeById(row.id);
-              if (route) { route.number = value; changed(); }
-            }));
+              if (route) { route.number = value; changed(value, detail); }
+            }, 'route:' + row.id + ':number'));
           } else {
             numberCell.textContent = row.number;
           }
@@ -125,10 +131,10 @@ window.Rail = window.Rail || {};
 
           const nameCell = el('td', 'dep-name');
           if (editable) {
-            nameCell.appendChild(input(row.shortName, 14, function (value) {
+            nameCell.appendChild(input(row.shortName, 14, function (value, detail) {
               const route = routeById(row.id);
-              if (route) { route.name = value; changed(); }
-            }));
+              if (route) { route.name = value; changed(value, detail); }
+            }, 'route:' + row.id + ':name'));
           } else {
             nameCell.textContent = row.shortName;
           }
@@ -143,13 +149,27 @@ window.Rail = window.Rail || {};
               value || '·');
             if (editable) {
               cell.classList.add('editable');
-              cell.title = 'Щёлкните, чтобы изменить положение';
-              cell.addEventListener('click', function () {
+              cell.title = 'Щёлкните или нажмите Enter, чтобы изменить положение';
+              cell.tabIndex = 0;
+              cell.setAttribute('role', 'button');
+              cell.setAttribute('aria-label', 'Стрелка ' + column.label + ': '
+                + (value === '+' ? 'плюсовое положение' : (value === '-' ? 'минусовое положение' : 'не входит в маршрут')));
+              const toggle = function () {
                 const route = routeById(row.id);
                 if (!route) return;
-                const next = value === undefined || value === null ? 'plus'
-                  : (value === '+' ? 'minus' : null);
-                route.switches = (route.switches || []).filter(function (item) {
+                const current = route.switches || [];
+                const states = column.ids.map(function (elementId) {
+                  return current.find(function (item) { return item.id === elementId; });
+                });
+                let now = null;
+                if (states.length && states.every(function (item) {
+                  return item && item.pos === 'plus';
+                })) now = '+';
+                else if (states.length && states.every(function (item) {
+                  return item && item.pos === 'minus';
+                })) now = '-';
+                const next = now === null ? 'plus' : (now === '+' ? 'minus' : null);
+                route.switches = current.filter(function (item) {
                   return column.ids.indexOf(item.id) < 0;
                 });
                 if (next) {
@@ -157,7 +177,14 @@ window.Rail = window.Rail || {};
                     route.switches.push({ id: elementId, pos: next });
                   });
                 }
-                changed();
+                changed(undefined, { immediate: true });
+              };
+              cell.addEventListener('click', toggle);
+              cell.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  toggle();
+                }
               });
             }
             tr.appendChild(cell);
