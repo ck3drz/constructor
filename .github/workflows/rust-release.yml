@@ -22,6 +22,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Репозиторий хранит объекты в SHA-256: git init в actions/checkout
+  # должен создавать репозиторий с тем же форматом.
+  GIT_DEFAULT_HASH: sha256
 
 jobs:
   build-windows:
