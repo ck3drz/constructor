@@ -739,8 +739,8 @@ cd rust
 cargo test
 ```
 
-`tests/core.rs` (8 тестов), `tests/smoke.rs` (5 тестов), `tests/mcp.rs`
-(7 тестов) и `tests/mcp_http.rs` (2 теста) — всего **22 tests**.
+`tests/core.rs` (9 тестов), `tests/smoke.rs` (5 тестов), `tests/mcp.rs`
+(7 тестов) и `tests/mcp_http.rs` (2 теста) — всего **23 tests**.
 Дополнительные проверки запускают собранный `rust\target\debug\station-scheme.exe`:
 
 ```powershell
