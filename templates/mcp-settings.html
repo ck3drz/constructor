@@ -3,7 +3,7 @@
   <div class="modal-card mcp-modal">
     <div class="modal-head">
       <h2 id="mcp-settings-title">Подключение ИИ по MCP</h2>
-      <span class="muted modal-meta">только чтение</span>
+      <span id="mcp-mode" class="muted modal-meta">только чтение</span>
       <div class="spacer"></div>
       <button id="mcp-settings-close" type="button" title="Закрыть (Esc)" aria-label="Закрыть">×</button>
     </div>
@@ -11,8 +11,8 @@
       <p class="muted mcp-note">
         MCP-сервер даёт ИИ-ассистенту (MultiTool, Claude Desktop, Cursor и др.)
         инструменты проверки схемы и маршрутов: замечания, ведомости, враждебность,
-        прогнозы сборки маршрутов. Инструменты только читают данные и не изменяют
-        схему.
+        прогнозы сборки маршрутов. По умолчанию инструменты только читают данные;
+        запись включается отдельным переключателем ниже.
       </p>
 
       <section class="mcp-section">
@@ -54,10 +54,28 @@
       </section>
 
       <section class="mcp-section">
+        <h3>Доступ к изменению схем</h3>
+        <label class="mcp-check">
+          <input id="mcp-allow-write" type="checkbox">
+          <span>Разрешить ИИ изменять схемы (запись)</span>
+        </label>
+        <p class="muted mcp-hint">
+          Добавляет инструменты <code>create_scheme</code>, <code>save_scheme</code> и
+          <code>apply_routes</code>. По умолчанию они работают в режиме прогноза
+          (<code>dryRun=true</code>) и ничего не меняют; запись выполняется только при
+          <code>dryRun=false</code>. Настройка действует для HTTP <code>/mcp</code> и
+          для stdio-сервера (он читает её при запуске).
+        </p>
+      </section>
+
+      <section class="mcp-section">
         <h3>Локальный stdio-сервер (стабильная настройка)</h3>
         <p class="muted mcp-hint">
           Клиент сам запускает <code>station-scheme-mcp</code> и читает ту же базу
           схем. Конфиг не зависит от порта и работает, даже когда приложение закрыто.
+          Режим записи берётся из этой же настройки; при необходимости в
+          <code>args</code> можно добавить <code>--allow-write</code> или
+          <code>--read-only</code>.
         </p>
         <pre id="mcp-stdio-config" class="mcp-config" tabindex="0"></pre>
         <p id="mcp-binary-note" class="muted mcp-hint"></p>

@@ -684,18 +684,6 @@ async fn api_simuledu_payload(Query(q): Query<HashMap<String, String>>, body: ax
 // MCP HTTP-транспорт и настройки
 // --------------------------------------------------------------------------
 
-fn settings_path_for(db_path: &FsPath) -> PathBuf {
-    if let Ok(path) = std::env::var("STATION_SETTINGS") {
-        if !path.trim().is_empty() {
-            return PathBuf::from(path);
-        }
-    }
-    match db_path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.join(settings::SETTINGS_FILE),
-        _ => PathBuf::from(settings::SETTINGS_FILE),
-    }
-}
-
 fn mcp_binary_path() -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "station-scheme-mcp.exe"
@@ -734,7 +722,8 @@ fn mcp_settings_payload(state: &AppState) -> Value {
         "port": state.server_port,
         "preferredPort": current.http_port,
         "token": current.token,
-        "readOnly": true,
+        "allowWrite": current.allow_write,
+        "readOnly": !current.allow_write,
         "dataDir": state.data_dir.to_string_lossy(),
         "dbPath": state.db.path.to_string_lossy(),
         "settingsPath": state.settings.path().to_string_lossy(),
@@ -751,14 +740,36 @@ async fn api_mcp_settings_update(
     body: axum::body::Bytes,
 ) -> ApiResult {
     let payload = parse_body(&body);
-    let Some(enabled) = payload.get("enabled").and_then(Value::as_bool) else {
+    let enabled = match payload.get("enabled") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => {
+            return Ok(err(
+                StatusCode::BAD_REQUEST,
+                "Поле enabled должно быть true/false",
+            )
+            .into_response());
+        }
+        None => None,
+    };
+    let allow_write = match payload.get("allowWrite") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => {
+            return Ok(err(
+                StatusCode::BAD_REQUEST,
+                "Поле allowWrite должно быть true/false",
+            )
+            .into_response());
+        }
+        None => None,
+    };
+    if enabled.is_none() && allow_write.is_none() {
         return Ok(err(
             StatusCode::BAD_REQUEST,
-            "Поле enabled (true/false) обязательно",
+            "Нужно хотя бы одно поле: enabled или allowWrite (true/false)",
         )
         .into_response());
-    };
-    match state.settings.set_http_enabled(enabled) {
+    }
+    match state.settings.update(enabled, allow_write) {
         Ok(_) => ok_json(mcp_settings_payload(&state)),
         Err(e) => Ok(err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -862,7 +873,7 @@ async fn mcp_http(
             }),
         );
     }
-    let server = mcp::McpServer::new(state.db.clone(), true);
+    let server = mcp::McpServer::new(state.db.clone(), current.allow_write);
     match server.handle_message(&message) {
         Some(response) => mcp_json_response(StatusCode::OK, &response),
         None => Response::builder()
@@ -907,7 +918,7 @@ async fn main() {
         eprintln!("Ошибка инициализации БД ({}): {e}", db_path.display());
     }
     let port: u16 = std::env::var("PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8080);
-    let settings_path = settings_path_for(&db_path);
+    let settings_path = settings::path_for_db(&db_path);
     let settings_store = settings::SettingsStore::open(&settings_path);
     let mcp_settings = settings_store.snapshot();
     let data_dir = db_path

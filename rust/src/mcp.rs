@@ -57,16 +57,22 @@ impl ToolError {
 /// Сервер MCP поверх локальной базы схем SQLite.
 pub struct McpServer {
     db: db::Db,
-    read_only: bool,
+    allow_write: bool,
 }
 
 impl McpServer {
-    pub fn new(db: db::Db, read_only: bool) -> Self {
-        Self { db, read_only }
+    /// `allow_write = false` — сервер только читает данные; `true` — доступны
+    /// инструменты записи (`create_scheme`, `save_scheme`, `apply_routes`).
+    pub fn new(db: db::Db, allow_write: bool) -> Self {
+        Self { db, allow_write }
+    }
+
+    pub fn allows_write(&self) -> bool {
+        self.allow_write
     }
 
     pub fn is_read_only(&self) -> bool {
-        self.read_only
+        !self.allow_write
     }
 
     pub fn db(&self) -> &db::Db {
@@ -129,10 +135,16 @@ impl McpServer {
         } else {
             PROTOCOL_VERSION
         };
-        let mode = if self.read_only {
-            "только чтение"
+        let (mode, write_hint) = if self.allow_write {
+            (
+                "чтение и запись",
+                "Доступны инструменты записи: create_scheme, save_scheme, apply_routes. По умолчанию они работают в режиме прогноза (dryRun=true) и ничего не меняют; для сохранения передайте dryRun=false. Перед изменением существующей схемы прочитайте её через ресурс scheme://<id> и по возможности передайте expectedUpdatedAt.",
+            )
         } else {
-            "чтение и запись"
+            (
+                "только чтение",
+                "Все инструменты только читают данные и не изменяют схему.",
+            )
         };
         json!({
             "protocolVersion": version,
@@ -147,7 +159,7 @@ impl McpServer {
                  Схема состоит из элементов (пути, стрелки, светофоры), маршрутов (цепочка участков, положения стрелок +/−, враждебность) и вычисляемых участков пути. \
                  Начните с list_schemes, затем вызовите check_scheme для полной проверки схемы и маршрутов. \
                  Для деталей используйте get_route, get_sections, get_report; прогнозы без сохранения — build_routes_preview и build_route_preview. \
-                 Все инструменты только читают данные и не изменяют схему."
+                 {write_hint}"
             )
         })
     }
@@ -331,6 +343,98 @@ impl McpServer {
             object_schema(props, &[]),
         ));
 
+        if self.allow_write {
+            let mut props = Map::new();
+            props.insert(
+                "title".to_string(),
+                json!({"type": "string", "description": "Название новой схемы (если не передан готовый scheme)."}),
+            );
+            props.insert(
+                "station".to_string(),
+                json!({"type": "string", "description": "Название станции."}),
+            );
+            props.insert(
+                "code".to_string(),
+                json!({"type": "string", "description": "Код ЕСР станции."}),
+            );
+            props.insert(
+                "scheme".to_string(),
+                json!({"type": "object", "description": "Готовая схема JSON (альтернатива title/station/code; если передана — создаётся она)."}),
+            );
+            props.insert(
+                "dryRun".to_string(),
+                json!({"type": "boolean", "description": "true (по умолчанию) — только прогноз без сохранения; false — создать схему в БД."}),
+            );
+            tools.push(write_tool_def(
+                "create_scheme",
+                "Создать схему",
+                "Создать новую схему в БД приложения. По умолчанию dryRun=true: возвращает прогноз (сводку и замечания) без сохранения; чтобы создать схему, передайте dryRun=false. Можно передать готовый JSON scheme или только title/station/code.",
+                object_schema(props, &[]),
+                false,
+                false,
+            ));
+
+            let mut props = Map::new();
+            props.insert(
+                "schemeId".to_string(),
+                json!({"type": "string", "description": "Идентификатор схемы из list_schemes."}),
+            );
+            props.insert(
+                "scheme".to_string(),
+                json!({"type": "object", "description": "Новый JSON схемы целиком (обычно полученный из ресурса scheme://<id> и изменённый)."}),
+            );
+            props.insert(
+                "dryRun".to_string(),
+                json!({"type": "boolean", "description": "true (по умолчанию) — прогноз с diff без сохранения; false — сохранить."}),
+            );
+            props.insert(
+                "expectedUpdatedAt".to_string(),
+                json!({"type": "string", "description": "Необязательно: updatedAt, который вы видели при чтении; если схема успела измениться — ошибка."}),
+            );
+            props.insert(
+                "limit".to_string(),
+                json!({"type": "integer", "minimum": 1, "maximum": 500, "description": "Сколько замечаний вернуть (по умолчанию 100)."}),
+            );
+            tools.push(write_tool_def(
+                "save_scheme",
+                "Сохранить схему",
+                "Сохранить изменённый JSON схемы в БД по schemeId. По умолчанию dryRun=true: возвращает diff и замечания без записи; чтобы сохранить, передайте dryRun=false. Для защиты от перезаписи можно указать expectedUpdatedAt.",
+                object_schema(props, &["schemeId", "scheme"]),
+                true,
+                true,
+            ));
+
+            let mut props = Map::new();
+            props.insert(
+                "schemeId".to_string(),
+                json!({"type": "string", "description": "Идентификатор схемы из list_schemes."}),
+            );
+            props.insert(
+                "keepManual".to_string(),
+                json!({"type": "boolean", "description": "Сохранять ручные маршруты (по умолчанию true)."}),
+            );
+            props.insert(
+                "dryRun".to_string(),
+                json!({"type": "boolean", "description": "true (по умолчанию) — прогноз без сохранения; false — пересобрать и сохранить маршруты в схеме."}),
+            );
+            props.insert(
+                "expectedUpdatedAt".to_string(),
+                json!({"type": "string", "description": "Необязательно: updatedAt, который вы видели при чтении; если схема успела измениться — ошибка."}),
+            );
+            props.insert(
+                "limit".to_string(),
+                json!({"type": "integer", "minimum": 1, "maximum": 500, "description": "Сколько замечаний вернуть (по умолчанию 100)."}),
+            );
+            tools.push(write_tool_def(
+                "apply_routes",
+                "Пересобрать и сохранить маршруты",
+                "Пересобрать маршруты по геометрии (как «Собрать маршруты» в редакторе) и сохранить их в схеме. По умолчанию dryRun=true — без записи; для сохранения передайте dryRun=false.",
+                object_schema(props, &["schemeId"]),
+                true,
+                true,
+            ));
+        }
+
         tools
     }
 
@@ -361,6 +465,12 @@ impl McpServer {
     }
 
     fn call_tool(&self, name: &str, args: &Value) -> Result<Value, ToolError> {
+        let is_write_tool = matches!(name, "create_scheme" | "save_scheme" | "apply_routes");
+        if is_write_tool && !self.allow_write {
+            return Err(ToolError::tool(
+                "Запись выключена: включите «Разрешить ИИ изменять схемы» в окне «MCP / ИИ» (или запустите stdio-сервер с флагом --allow-write).",
+            ));
+        }
         match name {
             "list_schemes" => self.tool_list_schemes(),
             "get_scheme_overview" => self.tool_get_scheme_overview(args),
@@ -374,6 +484,9 @@ impl McpServer {
             "build_route_preview" => self.tool_build_route_preview(args),
             "generate_arduino_preview" => self.tool_generate_arduino_preview(args),
             "get_simuledu_tz" => self.tool_get_simuledu_tz(args),
+            "create_scheme" => self.tool_create_scheme(args),
+            "save_scheme" => self.tool_save_scheme(args),
+            "apply_routes" => self.tool_apply_routes(args),
             other => Err(ToolError::protocol(format!("Неизвестный инструмент: {other}"))),
         }
     }
@@ -810,6 +923,223 @@ impl McpServer {
     }
 
     // ----------------------------------------------------------------------
+    // Инструменты записи (доступны при allow_write)
+    // ----------------------------------------------------------------------
+
+    fn tool_create_scheme(&self, args: &Value) -> Result<Value, ToolError> {
+        let dry_run = arg_bool(args, "dryRun", true);
+        let limit = arg_limit(args);
+        let mut scheme = match args.get("scheme").filter(|v| v.is_object()) {
+            Some(raw) => model::normalize_scheme(raw),
+            None => model::blank_scheme(None),
+        };
+        if let Some(meta) = scheme.get_mut("meta").and_then(Value::as_object_mut) {
+            for (key, arg_key) in [("title", "title"), ("station", "station"), ("code", "code")] {
+                let value = arg_str(args, arg_key);
+                if !value.is_empty() {
+                    meta.insert(key.to_string(), Value::String(value.to_string()));
+                }
+            }
+        }
+        let issues = issues_with_scope(&scheme);
+        let (shown, truncated) = limited(&issues, limit);
+        let counts = counts_json(&issues);
+        let (errors, warnings) = level_counts(&issues);
+        let brief = scheme_stats_brief(&scheme);
+        let mut out = json!({
+            "dryRun": dry_run,
+            "saved": false,
+            "verdict": verdict_text(errors, warnings),
+            "counts": counts,
+            "summary": brief,
+            "issues": shown,
+            "issuesTotal": issues.len(),
+            "issuesTruncated": truncated,
+        });
+        if dry_run {
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert(
+                    "next".to_string(),
+                    Value::String("Повторите вызов с dryRun=false, чтобы создать схему.".to_string()),
+                );
+            }
+            return Ok(out);
+        }
+        let record = self.db.create_scheme(Some(&scheme)).map_err(db_error)?;
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("saved".to_string(), Value::Bool(true));
+            obj.insert("schemeId".to_string(), field(&record, "id"));
+            obj.insert("updatedAt".to_string(), field(&record, "updated_at"));
+        }
+        Ok(out)
+    }
+
+    fn tool_save_scheme(&self, args: &Value) -> Result<Value, ToolError> {
+        let dry_run = arg_bool(args, "dryRun", true);
+        let limit = arg_limit(args);
+        let scheme_id = arg_str(args, "schemeId").to_string();
+        if scheme_id.is_empty() {
+            return Err(ToolError::tool(
+                "Укажите schemeId — id схемы из list_schemes.",
+            ));
+        }
+        let Some(raw_scheme) = args.get("scheme").filter(|v| v.is_object()) else {
+            return Err(ToolError::tool(
+                "Укажите scheme — объект схемы целиком (например, из ресурса scheme://<id>).",
+            ));
+        };
+        let Some(record) = self.db.get_scheme(&scheme_id).map_err(db_error)? else {
+            return Err(ToolError::tool(format!(
+                "Схема «{scheme_id}» не найдена. Доступные схемы: {}.",
+                self.available_schemes()
+            )));
+        };
+        check_expected_updated_at(args, &record)?;
+        let before_scheme = record
+            .get("scheme")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let before = scheme_stats_brief(&model::normalize_scheme(&before_scheme));
+        let proposed = model::normalize_scheme(raw_scheme);
+        let after = scheme_stats_brief(&proposed);
+        let issues = issues_with_scope(&proposed);
+        let (shown, truncated) = limited(&issues, limit);
+        let counts = counts_json(&issues);
+        let (errors, warnings) = level_counts(&issues);
+        let diff = json!({
+            "title": {"before": field(&before, "title"), "after": field(&after, "title")},
+            "elements": {"before": field(&before, "elements"), "after": field(&after, "elements")},
+            "tracks": {"before": field(&before, "tracks"), "after": field(&after, "tracks")},
+            "switches": {"before": field(&before, "switches"), "after": field(&after, "switches")},
+            "signals": {"before": field(&before, "signals"), "after": field(&after, "signals")},
+            "routes": {"before": field(&before, "routes"), "after": field(&after, "routes")},
+        });
+        let mut out = json!({
+            "dryRun": dry_run,
+            "saved": false,
+            "schemeId": scheme_id,
+            "before": before,
+            "after": after,
+            "diff": diff,
+            "verdict": verdict_text(errors, warnings),
+            "counts": counts,
+            "issues": shown,
+            "issuesTotal": issues.len(),
+            "issuesTruncated": truncated,
+        });
+        if dry_run {
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("updatedAt".to_string(), field(&record, "updated_at"));
+                obj.insert(
+                    "next".to_string(),
+                    Value::String("Повторите вызов с dryRun=false, чтобы сохранить схему.".to_string()),
+                );
+            }
+            return Ok(out);
+        }
+        let Some(updated) = self
+            .db
+            .update_scheme(&scheme_id, &proposed)
+            .map_err(db_error)?
+        else {
+            return Err(ToolError::tool(format!(
+                "Схема «{scheme_id}» не найдена при сохранении."
+            )));
+        };
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("saved".to_string(), Value::Bool(true));
+            obj.insert("updatedAt".to_string(), field(&updated, "updated_at"));
+        }
+        Ok(out)
+    }
+
+    fn tool_apply_routes(&self, args: &Value) -> Result<Value, ToolError> {
+        let dry_run = arg_bool(args, "dryRun", true);
+        let limit = arg_limit(args);
+        let keep_manual = arg_bool(args, "keepManual", true);
+        let scheme_id = arg_str(args, "schemeId").to_string();
+        if scheme_id.is_empty() {
+            return Err(ToolError::tool(
+                "Укажите schemeId — id схемы из list_schemes.",
+            ));
+        }
+        let Some(record) = self.db.get_scheme(&scheme_id).map_err(db_error)? else {
+            return Err(ToolError::tool(format!(
+                "Схема «{scheme_id}» не найдена. Доступные схемы: {}.",
+                self.available_schemes()
+            )));
+        };
+        check_expected_updated_at(args, &record)?;
+        let mut scheme = record
+            .get("scheme")
+            .cloned()
+            .map(|value| model::normalize_scheme(&value))
+            .unwrap_or_else(|| model::normalize_scheme(&json!({})));
+        let before_routes = scheme_routes(&scheme).len();
+        let (built, stats) = routes::build_routes(&scheme, keep_manual);
+        scheme["routes"] = Value::Array(built);
+        let recomputed = routes::recompute_hostility(
+            scheme["routes"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        scheme["routes"] = Value::Array(recomputed.clone());
+        let sections = routes::build_sections(&scheme);
+        let issues = route_issues_with_scope(&scheme);
+        let (shown, truncated) = limited(&issues, limit);
+        let counts = counts_json(&issues);
+        let (errors, warnings) = level_counts(&issues);
+        let hostile = routes::hostility_pairs(&scheme);
+        let summary = reports::route_summary(&scheme);
+        let mut out = json!({
+            "dryRun": dry_run,
+            "saved": false,
+            "schemeId": scheme_id,
+            "keepManual": keep_manual,
+            "stats": stats,
+            "beforeRoutes": before_routes,
+            "afterRoutes": recomputed.len(),
+            "sectionsCount": sections.len(),
+            "summary": summary,
+            "hostility": {"count": hostile.len(), "pairs": hostile},
+            "routes": recomputed.iter().map(route_brief).collect::<Vec<_>>(),
+            "verdict": verdict_text(errors, warnings),
+            "counts": counts,
+            "issues": shown,
+            "issuesTotal": issues.len(),
+            "issuesTruncated": truncated,
+        });
+        if dry_run {
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("updatedAt".to_string(), field(&record, "updated_at"));
+                obj.insert(
+                    "next".to_string(),
+                    Value::String(
+                        "Повторите вызов с dryRun=false, чтобы сохранить пересобранные маршруты."
+                            .to_string(),
+                    ),
+                );
+            }
+            return Ok(out);
+        }
+        let Some(updated) = self
+            .db
+            .update_scheme(&scheme_id, &scheme)
+            .map_err(db_error)?
+        else {
+            return Err(ToolError::tool(format!(
+                "Схема «{scheme_id}» не найдена при сохранении."
+            )));
+        };
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("saved".to_string(), Value::Bool(true));
+            obj.insert("updatedAt".to_string(), field(&updated, "updated_at"));
+        }
+        Ok(out)
+    }
+
+    // ----------------------------------------------------------------------
     // Ресурсы
     // ----------------------------------------------------------------------
 
@@ -1159,6 +1489,72 @@ fn tool_def(name: &str, title: &str, description: &str, input_schema: Value) -> 
             "openWorldHint": false
         }
     })
+}
+
+fn write_tool_def(
+    name: &str,
+    title: &str,
+    description: &str,
+    input_schema: Value,
+    destructive: bool,
+    idempotent: bool,
+) -> Value {
+    json!({
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": input_schema,
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": destructive,
+            "idempotentHint": idempotent,
+            "openWorldHint": false
+        }
+    })
+}
+
+/// Краткая сводка схемы для diff при сохранении и прогнозах.
+fn scheme_stats_brief(scheme: &Value) -> Value {
+    let meta = field(scheme, "meta");
+    let elements = scheme
+        .get("elements")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let count = |type_name: &str| {
+        elements
+            .iter()
+            .filter(|element| is_type(element, type_name))
+            .count()
+    };
+    json!({
+        "title": field(&meta, "title"),
+        "station": field(&meta, "station"),
+        "code": field(&meta, "code"),
+        "elements": elements.len(),
+        "tracks": count("track"),
+        "switches": count("switch"),
+        "signals": count("signal"),
+        "routes": scheme_routes(scheme).len(),
+    })
+}
+
+/// Проверяет необязательный `expectedUpdatedAt` перед записью в схему.
+fn check_expected_updated_at(args: &Value, record: &Value) -> Result<(), ToolError> {
+    let expected = arg_str(args, "expectedUpdatedAt");
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let actual = record
+        .get("updated_at")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if expected != actual {
+        return Err(ToolError::tool(format!(
+            "Схема изменена: ожидалось updatedAt «{expected}», сейчас «{actual}». Перечитайте схему (ресурс scheme://<id> или get_scheme_overview) и повторите."
+        )));
+    }
+    Ok(())
 }
 
 fn object_schema(props: Map<String, Value>, required: &[&str]) -> Value {
