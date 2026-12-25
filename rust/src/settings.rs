@@ -1,8 +1,8 @@
 //! Пользовательские настройки приложения (`station-settings.json` рядом с БД).
 //!
-//! Сейчас хранятся только настройки MCP-сервера: включён ли HTTP-транспорт
-//! `/mcp`, его Bearer-токен и предпочтительный порт (его учитывает
-//! Tauri-оболочка при следующем запуске, чтобы адрес `/mcp` был стабильным).
+//! Хранятся настройки MCP-сервера: включён ли HTTP-транспорт `/mcp`, его
+//! Bearer-токен, предпочтительный порт (его учитывает Tauri-оболочка при
+//! следующем запуске) и разрешение на инструменты записи (`allowWrite`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ const MIN_TOKEN_LEN: usize = 16;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpSettings {
     pub http_enabled: bool,
+    pub allow_write: bool,
     pub token: String,
     pub http_port: u16,
 }
@@ -26,6 +27,7 @@ impl Default for McpSettings {
     fn default() -> Self {
         Self {
             http_enabled: false,
+            allow_write: false,
             token: new_token(),
             http_port: DEFAULT_MCP_HTTP_PORT,
         }
@@ -37,12 +39,35 @@ pub fn new_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
+/// Путь к файлу настроек: `STATION_SETTINGS`, иначе `station-settings.json`
+/// рядом с базой схем.
+pub fn path_for_db(db_path: &Path) -> PathBuf {
+    if let Ok(path) = std::env::var("STATION_SETTINGS") {
+        if !path.trim().is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    match db_path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(SETTINGS_FILE),
+        _ => PathBuf::from(SETTINGS_FILE),
+    }
+}
+
+/// Читает настройки из файла, если он существует (файл не создаётся).
+/// Нужно stdio-бинарнику, который не должен менять настройки приложения.
+pub fn load_from_file(path: &Path) -> Option<McpSettings> {
+    let text = fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    McpSettings::from_json(&value)
+}
+
 impl McpSettings {
     pub fn to_json(&self) -> Value {
         json!({
             "version": 1,
             "mcp": {
                 "httpEnabled": self.http_enabled,
+                "allowWrite": self.allow_write,
                 "token": self.token,
                 "httpPort": self.http_port
             }
@@ -72,6 +97,10 @@ impl McpSettings {
                 .get("httpEnabled")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            allow_write: mcp
+                .get("allowWrite")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             token,
             http_port,
         })
@@ -88,11 +117,7 @@ impl SettingsStore {
     /// Открывает настройки: читает файл или создаёт его с новым токеном.
     pub fn open(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref().to_path_buf();
-        let loaded = fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|value| McpSettings::from_json(&value));
-        let settings = loaded.unwrap_or_default();
+        let settings = load_from_file(&path).unwrap_or_default();
         let store = Self {
             path,
             state: Mutex::new(settings),
@@ -117,13 +142,31 @@ impl SettingsStore {
         self.state.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    pub fn set_http_enabled(&self, enabled: bool) -> Result<McpSettings, String> {
+    /// Меняет переданные поля и сохраняет файл одним сбросом.
+    pub fn update(
+        &self,
+        enabled: Option<bool>,
+        allow_write: Option<bool>,
+    ) -> Result<McpSettings, String> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let mut next = state.clone();
-        next.http_enabled = enabled;
+        if let Some(value) = enabled {
+            next.http_enabled = value;
+        }
+        if let Some(value) = allow_write {
+            next.allow_write = value;
+        }
         self.persist(&next)?;
         *state = next.clone();
         Ok(next)
+    }
+
+    pub fn set_http_enabled(&self, enabled: bool) -> Result<McpSettings, String> {
+        self.update(Some(enabled), None)
+    }
+
+    pub fn set_allow_write(&self, allow_write: bool) -> Result<McpSettings, String> {
+        self.update(None, Some(allow_write))
     }
 
     pub fn rotate_token(&self) -> Result<McpSettings, String> {

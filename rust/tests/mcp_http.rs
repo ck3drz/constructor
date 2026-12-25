@@ -170,12 +170,24 @@ fn settings_store_creates_persists_and_rotates_token() {
     assert_eq!(on_disk["mcp"]["httpEnabled"], false);
     assert_eq!(on_disk["mcp"]["token"], first.token.as_str());
     assert_eq!(on_disk["mcp"]["httpPort"], settings::DEFAULT_MCP_HTTP_PORT);
+    assert_eq!(on_disk["mcp"]["allowWrite"], false);
+    assert!(!first.allow_write);
 
     let updated = store.set_http_enabled(true).unwrap();
     assert!(updated.http_enabled);
     let reopened = settings::SettingsStore::open(&path);
     assert!(reopened.snapshot().http_enabled);
     assert_eq!(reopened.snapshot().token, first.token);
+    assert!(!reopened.snapshot().allow_write);
+
+    let with_write = reopened.set_allow_write(true).unwrap();
+    assert!(with_write.allow_write);
+    assert!(reopened.snapshot().allow_write);
+    let after_write: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(after_write["mcp"]["allowWrite"], true);
+    let reopened_write = settings::SettingsStore::open(&path);
+    assert!(reopened_write.snapshot().allow_write);
 
     let rotated = reopened.rotate_token().unwrap();
     assert_ne!(rotated.token, first.token);
@@ -184,12 +196,14 @@ fn settings_store_creates_persists_and_rotates_token() {
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(after_rotate["mcp"]["token"], rotated.token.as_str());
     assert!(after_rotate["mcp"]["httpEnabled"].as_bool().unwrap());
+    assert!(after_rotate["mcp"]["allowWrite"].as_bool().unwrap());
 
     // Повреждённый файл не роняет хранилище: восстанавливаются значения по умолчанию.
     let broken = dir.join("broken-settings.json");
     std::fs::write(&broken, "{не json").unwrap();
     let repaired = settings::SettingsStore::open(&broken);
     assert!(!repaired.snapshot().http_enabled);
+    assert!(!repaired.snapshot().allow_write);
     assert_eq!(repaired.snapshot().token.len(), 64);
     let repaired_disk: Value =
         serde_json::from_str(&std::fs::read_to_string(&broken).unwrap()).unwrap();
@@ -226,6 +240,7 @@ fn http_mcp_transport_and_settings_api() {
     assert_eq!(status, 200);
     assert_eq!(payload["enabled"], false);
     assert_eq!(payload["readOnly"], true);
+    assert_eq!(payload["allowWrite"], false);
     assert_eq!(payload["port"], port);
     assert_eq!(payload["preferredPort"], settings::DEFAULT_MCP_HTTP_PORT);
     assert_eq!(payload["url"], format!("http://127.0.0.1:{port}/mcp"));
@@ -243,6 +258,14 @@ fn http_mcp_transport_and_settings_api() {
 
     // Включение/выключение через API и валидация тела.
     let (status, _) = http_json(port, "PUT", "/api/settings/mcp", &[], Some(&json!({})));
+    assert_eq!(status, 400);
+    let (status, _) = http_json(
+        port,
+        "PUT",
+        "/api/settings/mcp",
+        &[],
+        Some(&json!({"enabled": "yes"})),
+    );
     assert_eq!(status, 400);
     let (status, payload) = http_json(port, "PUT", "/api/settings/mcp", &[], Some(&json!({"enabled": true})));
     assert_eq!(status, 200);
@@ -291,6 +314,99 @@ fn http_mcp_transport_and_settings_api() {
         serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(checked["schemeId"], scheme_id.as_str());
     assert!(!checked["routes"].as_array().unwrap().is_empty());
+
+    // Пока запись выключена, инструменты записи не перечисляются и не работают.
+    let (status, response) = rpc(
+        port,
+        Some(&token),
+        &json!({"jsonrpc": "2.0", "id": 20, "method": "tools/list"}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 12);
+    let (status, response) = rpc(
+        port,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {"name": "create_scheme", "arguments": {"title": "Нельзя"}}
+        }),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(response["result"]["isError"], true);
+    assert!(response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Запись выключена"));
+
+    // Включение записи через API: 15 инструментов и создание схемы по HTTP.
+    let (status, payload) = http_json(
+        port,
+        "PUT",
+        "/api/settings/mcp",
+        &[],
+        Some(&json!({"allowWrite": true})),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(payload["allowWrite"], true);
+    assert_eq!(payload["readOnly"], false);
+    let on_disk_write: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    assert_eq!(on_disk_write["mcp"]["allowWrite"], true);
+
+    let (status, response) = rpc(
+        port,
+        Some(&token),
+        &json!({"jsonrpc": "2.0", "id": 22, "method": "tools/list"}),
+    );
+    assert_eq!(status, 200);
+    let tool_names: Vec<&str> = response["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(tool_names.len(), 15);
+    assert!(tool_names.contains(&"create_scheme"));
+
+    let (status, response) = rpc(
+        port,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 23,
+            "method": "tools/call",
+            "params": {"name": "create_scheme", "arguments": {"title": "Станция по HTTP", "dryRun": true}}
+        }),
+    );
+    assert_eq!(status, 200);
+    assert_ne!(response["result"]["isError"], true);
+    let preview: Value =
+        serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(preview["saved"], false);
+    let (_, schemes_before) = http_json(port, "GET", "/api/schemes", &[], None);
+    assert_eq!(schemes_before["schemes"].as_array().unwrap().len(), 1);
+
+    let (status, response) = rpc(
+        port,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 24,
+            "method": "tools/call",
+            "params": {"name": "create_scheme", "arguments": {"title": "Станция по HTTP", "dryRun": false}}
+        }),
+    );
+    assert_eq!(status, 200);
+    assert_ne!(response["result"]["isError"], true);
+    let created: Value =
+        serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(created["saved"], true);
+    let new_scheme_id = created["schemeId"].as_str().unwrap().to_string();
+    assert!(!new_scheme_id.is_empty());
+    let (_, schemes_after) = http_json(port, "GET", "/api/schemes", &[], None);
+    assert_eq!(schemes_after["schemes"].as_array().unwrap().len(), 2);
 
     // Битая строка JSON → 400 и ошибка разбора JSON-RPC.
     let (status, payload) = http_raw(
@@ -345,16 +461,25 @@ fn http_mcp_transport_and_settings_api() {
     let (status, payload) = http_json(port2, "GET", "/api/settings/mcp", &[], None);
     assert_eq!(status, 200);
     assert_eq!(payload["enabled"], true);
+    assert_eq!(payload["allowWrite"], true);
     assert_eq!(payload["token"], new_token.as_str());
     assert_eq!(payload["url"], format!("http://127.0.0.1:{port2}/mcp"));
     let (status, response) = rpc(port2, Some(&new_token), &initialize_message());
     assert_eq!(status, 200);
     assert_eq!(response["result"]["serverInfo"]["name"], "station-scheme-mcp");
 
-    // Выключаем — /mcp снова 403.
-    let (status, payload) = http_json(port2, "PUT", "/api/settings/mcp", &[], Some(&json!({"enabled": false})));
+    // Выключаем HTTP и запись — /mcp снова 403.
+    let (status, payload) = http_json(
+        port2,
+        "PUT",
+        "/api/settings/mcp",
+        &[],
+        Some(&json!({"enabled": false, "allowWrite": false})),
+    );
     assert_eq!(status, 200);
     assert_eq!(payload["enabled"], false);
+    assert_eq!(payload["allowWrite"], false);
+    assert_eq!(payload["readOnly"], true);
     let (status, _) = rpc(port2, Some(&new_token), &initialize_message());
     assert_eq!(status, 403);
     server2.stop();

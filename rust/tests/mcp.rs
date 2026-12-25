@@ -1,8 +1,8 @@
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use serde_json::{json, Value};
-use station_scheme::{db, demo, mcp, model, reports, routes};
+use station_scheme::{db, demo, mcp, model, reports, routes, settings};
 
 fn temp_db_path(label: &str) -> std::path::PathBuf {
     let stamp = std::time::SystemTime::now()
@@ -17,12 +17,24 @@ fn temp_db_path(label: &str) -> std::path::PathBuf {
 }
 
 fn seeded_server(label: &str, scheme: &Value) -> (mcp::McpServer, String, db::Db) {
+    seeded_server_with_write(label, scheme, false)
+}
+
+fn seeded_server_with_write(
+    label: &str,
+    scheme: &Value,
+    allow_write: bool,
+) -> (mcp::McpServer, String, db::Db) {
     let path = temp_db_path(label);
     let database = db::Db::new(&path);
     database.init().unwrap();
     let created = database.create_scheme(Some(scheme)).unwrap();
     let id = created["id"].as_str().unwrap().to_string();
-    (mcp::McpServer::new(db::Db::new(&path), true), id, database)
+    (
+        mcp::McpServer::new(db::Db::new(&path), allow_write),
+        id,
+        database,
+    )
 }
 
 fn rpc(server: &mcp::McpServer, message: Value) -> Value {
@@ -541,6 +553,343 @@ fn resources_and_prompts() {
         }),
     );
     assert_eq!(missing_arg["error"]["code"], -32602);
+}
+
+#[test]
+fn write_tools_are_hidden_and_blocked_in_read_only_mode() {
+    let (server, id, _database) = seeded_server("readonly-write", &demo::mini_test_station());
+    let tools = rpc(&server, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(names.len(), 12);
+    for write_tool in ["create_scheme", "save_scheme", "apply_routes"] {
+        assert!(
+            !names.contains(&write_tool),
+            "{write_tool} не должен быть в списке read-only"
+        );
+    }
+
+    let init = rpc(
+        &server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18"}
+        }),
+    );
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("только чтение"));
+    assert!(!instructions.contains("create_scheme"));
+
+    let blocked = tool_call(&server, "create_scheme", json!({"title": "Нельзя"}));
+    assert!(tool_is_error(&blocked));
+    assert!(blocked["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Запись выключена"));
+    let blocked_save = tool_call(
+        &server,
+        "save_scheme",
+        json!({"schemeId": id, "scheme": {}}),
+    );
+    assert!(tool_is_error(&blocked_save));
+    let blocked_apply = tool_call(&server, "apply_routes", json!({"schemeId": id}));
+    assert!(tool_is_error(&blocked_apply));
+}
+
+#[test]
+fn write_tools_create_save_and_apply_routes() {
+    let (server, _demo_id, database) =
+        seeded_server_with_write("write-tools", &demo::mini_test_station(), true);
+
+    // В режиме записи доступны 15 инструментов с корректными аннотациями.
+    let tools = rpc(&server, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let list = tools["result"]["tools"].as_array().unwrap();
+    assert_eq!(list.len(), 15);
+    let write_anno = |name: &str| -> Value {
+        list.iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("нет инструмента {name}"))["annotations"]
+            .clone()
+    };
+    assert_eq!(write_anno("create_scheme")["readOnlyHint"], false);
+    assert_eq!(write_anno("create_scheme")["destructiveHint"], false);
+    assert_eq!(write_anno("save_scheme")["readOnlyHint"], false);
+    assert_eq!(write_anno("save_scheme")["destructiveHint"], true);
+    assert_eq!(write_anno("apply_routes")["destructiveHint"], true);
+
+    let init = rpc(
+        &server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18"}
+        }),
+    );
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("чтение и запись"));
+    assert!(instructions.contains("create_scheme"));
+
+    // create_scheme: по умолчанию dryRun=true — ничего не создаётся.
+    let preview = tool_json(&tool_call(
+        &server,
+        "create_scheme",
+        json!({"title": "Станция MCP", "station": "Тестовая", "code": "00001"}),
+    ));
+    assert_eq!(preview["dryRun"], true);
+    assert_eq!(preview["saved"], false);
+    assert_eq!(preview["summary"]["title"], json!("Станция MCP"));
+    assert!(preview["next"].as_str().unwrap().contains("dryRun=false"));
+    assert_eq!(database.list_schemes().unwrap().len(), 1);
+
+    // create_scheme с dryRun=false создаёт схему.
+    let created = tool_json(&tool_call(
+        &server,
+        "create_scheme",
+        json!({"title": "Станция MCP", "station": "Тестовая", "code": "00001", "dryRun": false}),
+    ));
+    assert_eq!(created["dryRun"], false);
+    assert_eq!(created["saved"], true);
+    let new_id = created["schemeId"].as_str().unwrap().to_string();
+    assert!(!new_id.is_empty());
+    assert_eq!(database.list_schemes().unwrap().len(), 2);
+
+    // save_scheme: dryRun по умолчанию — diff без записи в БД.
+    let mut scheme = model::normalize_scheme(&demo::mini_test_station());
+    scheme["meta"]["title"] = json!("Станция MCP (изменена)");
+    let save_preview = tool_json(&tool_call(
+        &server,
+        "save_scheme",
+        json!({"schemeId": new_id, "scheme": scheme}),
+    ));
+    assert_eq!(save_preview["dryRun"], true);
+    assert_eq!(save_preview["saved"], false);
+    assert_eq!(
+        save_preview["diff"]["title"]["after"],
+        json!("Станция MCP (изменена)")
+    );
+    let stored = database.get_scheme(&new_id).unwrap().unwrap();
+    assert_eq!(stored["scheme"]["meta"]["title"], json!("Станция MCP"));
+
+    // expectedUpdatedAt защищает от перезаписи устаревших данных.
+    let wrong = tool_call(
+        &server,
+        "save_scheme",
+        json!({
+            "schemeId": new_id,
+            "scheme": scheme,
+            "dryRun": false,
+            "expectedUpdatedAt": "2000-01-01T00:00:00Z"
+        }),
+    );
+    assert!(tool_is_error(&wrong));
+    assert!(wrong["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Схема изменена"));
+
+    let current_updated = stored["updated_at"].as_str().unwrap().to_string();
+    let saved = tool_json(&tool_call(
+        &server,
+        "save_scheme",
+        json!({
+            "schemeId": new_id,
+            "scheme": scheme,
+            "dryRun": false,
+            "expectedUpdatedAt": current_updated
+        }),
+    ));
+    assert_eq!(saved["saved"], true);
+    let stored_after = database.get_scheme(&new_id).unwrap().unwrap();
+    assert_eq!(
+        stored_after["scheme"]["meta"]["title"],
+        json!("Станция MCP (изменена)")
+    );
+    assert_eq!(
+        stored_after["scheme"]["elements"].as_array().unwrap().len(),
+        scheme["elements"].as_array().unwrap().len()
+    );
+
+    // apply_routes: очищаем маршруты и пересобираем их через MCP.
+    let mut no_routes = stored_after["scheme"].clone();
+    no_routes["routes"] = json!([]);
+    let cleared = tool_json(&tool_call(
+        &server,
+        "save_scheme",
+        json!({"schemeId": new_id, "scheme": no_routes, "dryRun": false}),
+    ));
+    assert_eq!(cleared["saved"], true);
+    assert_eq!(
+        database.get_scheme(&new_id).unwrap().unwrap()["scheme"]["routes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let routes_preview = tool_json(&tool_call(
+        &server,
+        "apply_routes",
+        json!({"schemeId": new_id}),
+    ));
+    assert_eq!(routes_preview["dryRun"], true);
+    assert_eq!(routes_preview["saved"], false);
+    let expected_routes = routes_preview["afterRoutes"].as_u64().unwrap();
+    assert!(expected_routes > 0);
+    assert_eq!(
+        database.get_scheme(&new_id).unwrap().unwrap()["scheme"]["routes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let applied = tool_json(&tool_call(
+        &server,
+        "apply_routes",
+        json!({"schemeId": new_id, "dryRun": false}),
+    ));
+    assert_eq!(applied["saved"], true);
+    assert_eq!(applied["afterRoutes"].as_u64().unwrap(), expected_routes);
+    let stored_routes = database.get_scheme(&new_id).unwrap().unwrap();
+    assert_eq!(
+        stored_routes["scheme"]["routes"].as_array().unwrap().len() as u64,
+        expected_routes
+    );
+    assert!(applied["updatedAt"].is_string());
+
+    // Несуществующая схема — понятная ошибка.
+    let missing = tool_call(
+        &server,
+        "apply_routes",
+        json!({"schemeId": "nope", "dryRun": false}),
+    );
+    assert!(tool_is_error(&missing));
+    assert!(missing["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("не найдена"));
+}
+
+fn run_mcp_binary_once(args: &[&str], messages: &[Value]) -> (ExitStatus, Vec<Value>, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_station-scheme-mcp"))
+        .args(args)
+        .env_remove("SCHEME_DB")
+        .env_remove("STATION_DATA_DIR")
+        .env_remove("STATION_SETTINGS")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("бинарник должен запуститься");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for message in messages {
+            writeln!(stdin, "{}", serde_json::to_string(message).unwrap()).unwrap();
+        }
+        stdin.flush().unwrap();
+    }
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<Value> = stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (
+        output.status,
+        lines,
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+#[test]
+fn stdio_binary_write_mode_flags_and_settings() {
+    let path = temp_db_path("stdio-write");
+    let database = db::Db::new(&path);
+    database.init().unwrap();
+    database
+        .create_scheme(Some(&demo::mini_test_station()))
+        .unwrap();
+    let db_arg = path.to_str().unwrap().to_string();
+    let settings_path = settings::path_for_db(&path);
+    assert!(!settings_path.exists());
+
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18"}
+    });
+    let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+
+    // Без файла настроек и без флагов — только чтение.
+    let (status, lines, stderr) =
+        run_mcp_binary_once(&["--db", &db_arg], &[init.clone(), list.clone()]);
+    assert!(status.success());
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 12);
+    assert!(stderr.contains("только чтение"));
+
+    // Настройка allowWrite в station-settings.json включает запись.
+    let store = settings::SettingsStore::open(&settings_path);
+    store.set_allow_write(true).unwrap();
+    let (status, lines, stderr) =
+        run_mcp_binary_once(&["--db", &db_arg], &[init.clone(), list.clone()]);
+    assert!(status.success());
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 15);
+    assert!(stderr.contains("запись разрешена"));
+
+    // --read-only переопределяет настройку.
+    let (status, lines, _) = run_mcp_binary_once(
+        &["--db", &db_arg, "--read-only"],
+        &[init.clone(), list.clone()],
+    );
+    assert!(status.success());
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 12);
+
+    // --allow-write разрешает запись без файла настроек.
+    store.set_allow_write(false).unwrap();
+    let (status, lines, stderr) = run_mcp_binary_once(
+        &["--db", &db_arg, "--allow-write"],
+        &[init.clone(), list.clone()],
+    );
+    assert!(status.success());
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 15);
+    assert!(stderr.contains("запись разрешена"));
+
+    // Взаимоисключающие флаги — ошибка запуска.
+    let (status, _lines, stderr) = run_mcp_binary_once(
+        &["--db", &db_arg, "--allow-write", "--read-only"],
+        &[],
+    );
+    assert_eq!(status.code(), Some(2));
+    assert!(stderr.contains("нельзя указывать одновременно"));
+
+    // Создание схемы через stdio с --allow-write.
+    let create = json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "create_scheme", "arguments": {"title": "Stdio станция", "dryRun": false}}
+    });
+    let before = database.list_schemes().unwrap().len();
+    let (status, lines, _) = run_mcp_binary_once(
+        &["--db", &db_arg, "--allow-write"],
+        &[init, create],
+    );
+    assert!(status.success());
+    assert_ne!(lines[1]["result"]["isError"], true);
+    let created: Value =
+        serde_json::from_str(lines[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(created["saved"], true);
+    assert_eq!(database.list_schemes().unwrap().len(), before + 1);
 }
 
 #[test]

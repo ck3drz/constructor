@@ -35,7 +35,7 @@
 
   function stdioConfig(settings) {
     const binary = settings.mcpBinary || 'station-scheme-mcp';
-    const args = ['--db', settings.dbPath || 'schemes.db', '--read-only'];
+    const args = ['--db', settings.dbPath || 'schemes.db'];
     return JSON.stringify({
       mcpServers: {
         'station-scheme': { command: binary, args: args },
@@ -63,12 +63,20 @@
     if (url) url.value = settings.url || '';
     const token = byId('mcp-token');
     if (token) token.value = settings.token || '';
+    const allowWrite = byId('mcp-allow-write');
+    if (allowWrite) allowWrite.checked = !!settings.allowWrite;
+    const mode = byId('mcp-mode');
+    if (mode) {
+      mode.textContent = settings.allowWrite ? 'чтение и запись' : 'только чтение';
+      mode.classList.toggle('mcp-warn', !!settings.allowWrite);
+    }
     const stdio = byId('mcp-stdio-config');
     if (stdio) stdio.textContent = stdioConfig(settings);
     const status = byId('mcp-status');
     if (status) {
+      const accessMode = settings.allowWrite ? 'чтение и запись' : 'только чтение';
       if (settings.enabled) {
-        status.textContent = 'HTTP-сервер включён: ' + settings.url + ' (только чтение).';
+        status.textContent = 'HTTP-сервер включён: ' + settings.url + ' (' + accessMode + ').';
         status.classList.add('on');
       } else {
         status.textContent = 'HTTP-сервер выключен. Включите переключатель, чтобы '
@@ -123,6 +131,33 @@
       render(settings);
     } catch (error) {
       const checkbox = byId('mcp-enabled');
+      if (checkbox) checkbox.checked = !value;
+      setError('Не удалось сохранить настройку: ' + error.message);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function setAllowWrite(value) {
+    if (busy) return;
+    if (value && !window.confirm('Разрешить ИИ изменять схемы?\n'
+      + 'Инструменты записи смогут создавать новые схемы и перезаписывать '
+      + 'существующие в базе приложения. По умолчанию они работают в режиме '
+      + 'прогноза (dryRun=true).')) {
+      const checkbox = byId('mcp-allow-write');
+      if (checkbox) checkbox.checked = false;
+      return;
+    }
+    busy = true;
+    setError('');
+    try {
+      const settings = await api('/api/settings/mcp', {
+        method: 'PUT',
+        body: JSON.stringify({ allowWrite: value }),
+      });
+      render(settings);
+    } catch (error) {
+      const checkbox = byId('mcp-allow-write');
       if (checkbox) checkbox.checked = !value;
       setError('Не удалось сохранить настройку: ' + error.message);
     } finally {
@@ -240,6 +275,8 @@
     if (closeBtn) closeBtn.addEventListener('click', close);
     const enabled = byId('mcp-enabled');
     if (enabled) enabled.addEventListener('change', function () { toggleEnabled(this.checked); });
+    const allowWrite = byId('mcp-allow-write');
+    if (allowWrite) allowWrite.addEventListener('change', function () { setAllowWrite(this.checked); });
     const rotate = byId('mcp-rotate-token');
     if (rotate) rotate.addEventListener('click', rotateToken);
     const copyHttp = byId('mcp-copy-http');
