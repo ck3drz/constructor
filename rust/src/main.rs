@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -17,11 +18,15 @@ use minijinja::Value as MiniValue;
 use serde_json::{json, Value};
 use tower_http::services::ServeDir;
 
-use station_scheme::{arduino_bundle, arduino_gen, catalog, db, demo, model, render_svg, reports, routes, simuledu_tz};
+use station_scheme::{arduino_bundle, arduino_gen, catalog, db, demo, mcp, model, render_svg, reports, routes, settings, simuledu_tz};
 
 #[derive(Clone)]
 struct AppState {
     db: db::Db,
+    settings: Arc<settings::SettingsStore>,
+    server_port: u16,
+    data_dir: PathBuf,
+    mcp_binary: Option<PathBuf>,
 }
 
 type ApiError = (StatusCode, Json<Value>);
@@ -590,6 +595,198 @@ async fn api_simuledu_payload(Query(q): Query<HashMap<String, String>>, body: ax
     }
 }
 
+// --------------------------------------------------------------------------
+// MCP HTTP-транспорт и настройки
+// --------------------------------------------------------------------------
+
+fn settings_path_for(db_path: &FsPath) -> PathBuf {
+    if let Ok(path) = std::env::var("STATION_SETTINGS") {
+        if !path.trim().is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    match db_path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(settings::SETTINGS_FILE),
+        _ => PathBuf::from(settings::SETTINGS_FILE),
+    }
+}
+
+fn mcp_binary_path() -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "station-scheme-mcp.exe"
+    } else {
+        "station-scheme-mcp"
+    };
+    let env_path = std::env::var("STATION_MCP_EXE")
+        .ok()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    if let Some(path) = &env_path {
+        if path.exists() {
+            return Some(path.clone());
+        }
+    }
+    let mut candidates = Vec::new();
+    if let Some(dir) = exe_dir() {
+        candidates.push(dir.join(name));
+        candidates.push(dir.join("resources").join(name));
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    candidates.push(manifest.join("target").join("debug").join(name));
+    candidates.push(manifest.join("target").join("release").join(name));
+    if let Some(found) = candidates.iter().find(|p| p.exists()) {
+        return Some(found.clone());
+    }
+    env_path
+}
+
+fn mcp_settings_payload(state: &AppState) -> Value {
+    let current = state.settings.snapshot();
+    json!({
+        "enabled": current.http_enabled,
+        "url": format!("http://127.0.0.1:{}/mcp", state.server_port),
+        "port": state.server_port,
+        "preferredPort": current.http_port,
+        "token": current.token,
+        "readOnly": true,
+        "dataDir": state.data_dir.to_string_lossy(),
+        "dbPath": state.db.path.to_string_lossy(),
+        "settingsPath": state.settings.path().to_string_lossy(),
+        "mcpBinary": state.mcp_binary.as_ref().map(|p| p.to_string_lossy().to_string()),
+    })
+}
+
+async fn api_mcp_settings(State(state): State<AppState>) -> ApiResult {
+    ok_json(mcp_settings_payload(&state))
+}
+
+async fn api_mcp_settings_update(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> ApiResult {
+    let payload = parse_body(&body);
+    let Some(enabled) = payload.get("enabled").and_then(Value::as_bool) else {
+        return Ok(err(
+            StatusCode::BAD_REQUEST,
+            "Поле enabled (true/false) обязательно",
+        )
+        .into_response());
+    };
+    match state.settings.set_http_enabled(enabled) {
+        Ok(_) => ok_json(mcp_settings_payload(&state)),
+        Err(e) => Ok(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Не удалось сохранить настройки: {e}"),
+        )
+        .into_response()),
+    }
+}
+
+async fn api_mcp_rotate_token(State(state): State<AppState>) -> ApiResult {
+    match state.settings.rotate_token() {
+        Ok(_) => ok_json(mcp_settings_payload(&state)),
+        Err(e) => Ok(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Не удалось сохранить настройки: {e}"),
+        )
+        .into_response()),
+    }
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = raw.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("Bearer") {
+        return None;
+    }
+    let token = token.trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token)
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn mcp_json_response(status: StatusCode, value: &Value) -> Response {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .body(Body::from(value.to_string()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn mcp_http_error(status: StatusCode, message: &str) -> Response {
+    mcp_json_response(status, &json!({"error": message}))
+}
+
+/// Streamable HTTP транспорт MCP: `POST /mcp` с JSON-RPC 2.0 сообщением.
+/// Сервер stateless; на уведомления отвечает 202 Accepted без тела.
+async fn mcp_http(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let current = state.settings.snapshot();
+    if !current.http_enabled {
+        return mcp_http_error(
+            StatusCode::FORBIDDEN,
+            "MCP-сервер выключен в настройках приложения (кнопка «MCP / ИИ»).",
+        );
+    }
+    let authorized = bearer_token(&headers)
+        .map(|token| constant_time_eq(token.as_bytes(), current.token.as_bytes()))
+        .unwrap_or(false);
+    if !authorized {
+        return mcp_http_error(
+            StatusCode::UNAUTHORIZED,
+            "Нужен заголовок Authorization: Bearer <токен из настроек MCP>.",
+        );
+    }
+    let message: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(e) => {
+            return mcp_json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {"code": -32700, "message": format!("Ошибка разбора JSON: {e}")}
+                }),
+            );
+        }
+    };
+    if message.is_array() {
+        return mcp_json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {"code": -32600, "message": "Пакетные запросы JSON-RPC не поддерживаются"}
+            }),
+        );
+    }
+    let server = mcp::McpServer::new(state.db.clone(), true);
+    match server.handle_message(&message) {
+        Some(response) => mcp_json_response(StatusCode::OK, &response),
+        None => Response::builder()
+            .status(StatusCode::ACCEPTED)
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+    }
+}
+
 fn static_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("STATIC_DIR") {
         return PathBuf::from(dir);
@@ -624,7 +821,22 @@ async fn main() {
     if let Err(e) = db.seed_if_empty() {
         eprintln!("Ошибка инициализации БД ({}): {e}", db_path.display());
     }
-    let state = AppState { db };
+    let port: u16 = std::env::var("PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8080);
+    let settings_path = settings_path_for(&db_path);
+    let settings_store = settings::SettingsStore::open(&settings_path);
+    let mcp_settings = settings_store.snapshot();
+    let data_dir = db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(FsPath::to_path_buf)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let state = AppState {
+        db,
+        settings: Arc::new(settings_store),
+        server_port: port,
+        data_dir,
+        mcp_binary: mcp_binary_path(),
+    };
     let app = Router::new()
         .route("/", get(index))
         .route("/schemes", get(schemes_page))
@@ -633,6 +845,9 @@ async fn main() {
         .route("/tables/:id", get(tables_page))
         .route("/health", get(health))
         .route("/api/catalog", get(api_catalog))
+        .route("/mcp", post(mcp_http))
+        .route("/api/settings/mcp", get(api_mcp_settings).put(api_mcp_settings_update))
+        .route("/api/settings/mcp/rotate-token", post(api_mcp_rotate_token))
         .route("/api/schemes", get(api_list_schemes).post(api_create_scheme))
         .route("/api/schemes/test", post(api_create_test_station))
         .route("/api/schemes/:id", get(api_get_scheme).put(api_update_scheme).delete(api_delete_scheme))
@@ -656,7 +871,11 @@ async fn main() {
         .nest_service("/static", ServeDir::new(static_dir()))
         .with_state(state);
 
-    let port: u16 = std::env::var("PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8080);
+    if mcp_settings.http_enabled {
+        eprintln!("MCP HTTP-сервер включён: http://127.0.0.1:{port}/mcp");
+    } else {
+        eprintln!("MCP HTTP-сервер выключен (включается в приложении: «MCP / ИИ»).");
+    }
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     println!("Rust-сервер конструктора схем: http://{addr}/");
     let listener = tokio::net::TcpListener::bind(addr).await.expect("не удалось занять порт");

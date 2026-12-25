@@ -79,6 +79,9 @@
   протокол программатора) — совместим с `stationLib` из `stationProgrammer`.
 * Управление светофорами в скетче через библиотеку **LayoutSigns**
   (`Svetofor`): огни по схеме, Arduino-пины или модули PCF8574, мигание.
+* MCP-сервер для ИИ-проверки схем: stdio-бинарник `station-scheme-mcp` и
+  HTTP-транспорт `/mcp` с настройками в приложении («MCP / ИИ»); инструменты
+  проверки маршрутов, схемы, участков и отчётов, ресурсы и промпты — см. «MCP-сервер».
 
 ## Тестовая мини-станция
 
@@ -224,6 +227,9 @@ rust/                           Rust-сервер (crate station-scheme)
     mini_station.json           тестовая мини-станция 3/3/3
   src/
     main.rs                     HTTP-сервер axum: страницы, API, экспорт
+    mcp.rs                      MCP-сервер: JSON-RPC 2.0, инструменты, ресурсы
+    settings.rs                 настройки приложения (station-settings.json)
+    bin/station-scheme-mcp.rs   stdio-бинарник MCP-сервера
     lib.rs                      экспорт модулей крейта
     catalog.rs                  каталог элементов
     geometry.rs                 геометрия портов и элементов
@@ -240,6 +246,8 @@ rust/                           Rust-сервер (crate station-scheme)
   tests/
     core.rs                     тесты ядра
     smoke.rs                    HTTP/шаблонные smoke-тесты
+    mcp.rs                      тесты MCP-протокола и инструментов
+    mcp_http.rs                 тесты HTTP /mcp и настроек MCP
     api_check.py                HTTP-проверка запущенного сервера
     parity.py                   паритет с Python на мини-станции
     parity_demo.py              паритет с Python на «Кузнецово»
@@ -260,9 +268,10 @@ static/                         общий фронтенд для Rust-серв
   js/dep-table.js               таблица зависимостей маршрутов
   js/tables.js                  страница таблиц
   js/schemes.js                 список схем
+  js/mcp-settings.js            окно настроек MCP (HTTP-транспорт и stdio-конфиг)
   tauri-error.html              страница ошибки Tauri-оболочки
 
-templates/                      Jinja-шаблоны: base, editor, schemes, tables, print, error
+templates/                      Jinja-шаблоны: base, editor, schemes, tables, print, error, mcp-settings
 tests/test_app.py               Python-тесты (unittest)
 docs/                           рисунки для README
 ```
@@ -309,7 +318,123 @@ Rust-сервер реализует тот же набор маршрутов, 
 | `GET` | `/api/schemes/<id>/simuledu-tz` | ТЗ оборудования для SimulEDU (`?download=1`, `?format=text`) |
 | `POST` | `/api/simuledu-tz` | ТЗ оборудования по схеме из запроса (без сохранения) |
 | `GET` | `/api/export/all` | резервная выгрузка всех схем |
+| `GET` | `/api/settings/mcp` | настройки MCP: включён ли HTTP `/mcp`, адрес, токен, пути |
+| `PUT` | `/api/settings/mcp` | включить/выключить HTTP MCP (`{"enabled": true\|false}`) |
+| `POST` | `/api/settings/mcp/rotate-token` | сбросить Bearer-токен HTTP MCP |
+| `POST` | `/mcp` | MCP Streamable HTTP (JSON-RPC 2.0, `Authorization: Bearer <токен>`, только при включённом HTTP MCP; `202` — уведомление, `401`/`403`/`405` — ошибки доступа и метода) |
 | `GET` | `/editor/<id>`, `/tables/<id>`, `/print/<id>`, `/schemes` | страницы |
+
+## MCP-сервер (ИИ-проверка схем)
+
+В каталоге `rust/` собирается отдельный бинарник `station-scheme-mcp` — сервер
+Model Context Protocol (JSON-RPC 2.0) для подключения MCP-совместимого
+ИИ-ассистента. Он поддерживает два транспорта: **stdio** (бинарник запускает
+сам MCP-клиент) и **HTTP `/mcp`** в локальном сервере приложения (включается
+в настройках приложения). Он не дублирует логику: инструменты — тонкая обёртка
+над `routes`, `reports`, `db` и `catalog`, поэтому проверяют то же, что и
+редактор. Инструменты **только читают** данные и не изменяют схему.
+MCP-сервер и настройки реализованы в Rust-версии (Tauri-приложение);
+Python-эталон их не содержит.
+
+Запуск (бинарник собирается вместе с сервером командой `cargo build` в `rust/`):
+
+```powershell
+# из папки rust/
+cargo build
+.\target\debug\station-scheme-mcp.exe --db ..\schemes.db
+```
+
+Параметры: `--db <путь>` (база схем SQLite), `--read-only` (режим по умолчанию),
+`--version`, `--help`. Если `--db` не указан, путь берётся из `SCHEME_DB`,
+затем `STATION_DATA_DIR/schemes.db`, затем `schemes.db` рядом с бинарником —
+то есть тот же, что использует Tauri-оболочка. Если базы нет, сервер
+завершается с кодом 2 и подсказкой.
+
+Пример конфигурации MCP-клиента (stdio):
+
+```json
+{
+  "mcpServers": {
+    "station-scheme": {
+      "command": "/путь/к/station-scheme-mcp",
+      "args": ["--db", "/путь/к/schemes.db"]
+    }
+  }
+}
+```
+
+### HTTP-транспорт `/mcp` и настройки в приложении
+
+В приложении есть окно настроек MCP: кнопка **«MCP / ИИ»** на странице списка
+схем или пункт **«Ещё → Подключение ИИ (MCP)…»** в редакторе. В нём можно:
+
+* включить/выключить HTTP MCP-сервер `POST /mcp`;
+* посмотреть адрес (`http://127.0.0.1:<порт>/mcp`) и Bearer-токен, скопировать
+  их или сбросить токен;
+* скопировать готовую конфигурацию для HTTP- или stdio-клиента и промпт
+  проверки схемы.
+
+HTTP-транспорт — stateless Streamable HTTP: `POST /mcp` принимает одно
+JSON-RPC 2.0 сообщение и требует заголовок `Authorization: Bearer <токен>`.
+На уведомления сервер отвечает `202 Accepted` без тела, на битый JSON и
+пакетные запросы — `400`; `GET /mcp` не поддерживается (`405`). Выключенный
+сервер отвечает `403`, неверный или отсутствующий токен — `401`. Настройки
+хранятся в `station-settings.json` рядом с `schemes.db` (переопределяется
+переменной `STATION_SETTINGS`): `mcp.httpEnabled` (по умолчанию `false`),
+`mcp.token` (генерируется при первом запуске) и `mcp.httpPort` (47821).
+
+HTTP-конфигурация MCP-клиента (формат `type: "http"` поддерживают не все
+клиенты — тогда перенесите адрес и заголовок вручную):
+
+```json
+{
+  "mcpServers": {
+    "station-scheme-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:47821/mcp",
+      "headers": { "Authorization": "Bearer <токен из настроек>" }
+    }
+  }
+}
+```
+
+Когда HTTP MCP включён, Tauri-оболочка при следующем запуске старается занять
+постоянный порт `mcp.httpPort` (47821), чтобы адрес `/mcp` не менялся; если
+порт занят, выбирается свободный, и окно настроек показывает фактический адрес
+текущей сессии. Tauri также передаёт серверу путь к `station-scheme-mcp`
+(`STATION_MCP_EXE`) и включает его в ресурсы установщика.
+
+Инструменты:
+
+| Инструмент | Назначение |
+|---|---|
+| `list_schemes` | список схем (`id`, название, станция, дата, размер) |
+| `get_scheme_overview` | обзор схемы: метаданные, сводка, пути, стрелки, светофоры, маршруты |
+| `check_scheme` | **полная проверка**: замечания схемы, маршрутов и участков, враждебные пары, сводка |
+| `check_routes` | проверка только маршрутов и участков + враждебность |
+| `get_route` | детали маршрута по номеру/id: стрелки с `+`/`−`, участки, враждебные маршруты |
+| `get_sections` | участки пути, ведомость, замечания; `includeMatrix` — матрица «маршрут × участок» |
+| `get_report` | выбранные части полного отчёта (`parts`), `all` — весь отчёт |
+| `get_catalog` | каталог элементов и их свойств (`type` — один тип) |
+| `build_routes_preview` | прогноз автопостроения маршрутов без сохранения |
+| `build_route_preview` | прогноз маршрута по цепочке участков без сохранения |
+| `generate_arduino_preview` | прогноз Arduino-скетча: предупреждения и план (`includeCode` — код) |
+| `get_simuledu_tz` | ТЗ SimulEDU: `summary`, `text` или `json` |
+
+Схема выбирается по `schemeId` из БД либо передаётся inline в параметре
+`scheme` (например, для несохранённых правок). Лишние замечания ограничиваются
+параметром `limit` (по умолчанию 100), а тяжёлые трассы, код скетча и ТЗ не
+возвращаются, пока не запрошены явно.
+
+Ресурсы: `schemes://list`, `scheme://<id>`, `scheme://<id>/report`,
+`catalog://elements`. Промпты: `route-check` (полная проверка схемы) и
+`fix-route-issues` (разбор проблем маршрутов).
+
+Данные схемы попадают в выбранную модель — локальную или облачную; это стоит
+учитывать при подключении внешнего ассистента. Подробнее про инструменты и
+тесты — `rust/src/mcp.rs`, `rust/src/settings.rs`, `rust/tests/mcp.rs`
+(7 тестов протокола и инструментов, включая запуск бинарника по stdio) и
+`rust/tests/mcp_http.rs` (2 теста HTTP-транспорта и настроек).
 
 ## ТЗ примитивных устройств для SimulEDU
 
@@ -560,7 +685,8 @@ cd rust
 cargo test
 ```
 
-`tests/core.rs` (8 тестов) и `tests/smoke.rs` (5 тестов) — всего **13 tests**.
+`tests/core.rs` (8 тестов), `tests/smoke.rs` (5 тестов), `tests/mcp.rs`
+(7 тестов) и `tests/mcp_http.rs` (2 теста) — всего **22 tests**.
 Дополнительные проверки запускают собранный `rust\target\debug\station-scheme.exe`:
 
 ```powershell
@@ -587,11 +713,12 @@ HTTP-слой, а `parity*.py` сравнивают ответы Rust-серве
 
 Workflow `.github/workflows/rust-release.yml` собирает проект под три платформы:
 
-* `build-windows` (`windows-latest`) — NSIS-установщик, portable ZIP и
-  `station-scheme-windows-x64.exe`;
-* `build-linux` (`ubuntu-latest`) — `.deb`, AppImage, portable `.tar.gz` и
-  `station-scheme-linux-x64`;
-* `build-fedora` (контейнер `fedora:latest`) — `.rpm` и `station-scheme-fedora-x64`.
+* `build-windows` (`windows-latest`) — NSIS-установщик, portable ZIP,
+  `station-scheme-windows-x64.exe` и `station-scheme-mcp-windows-x64.exe`;
+* `build-linux` (`ubuntu-latest`) — `.deb`, AppImage, portable `.tar.gz`,
+  `station-scheme-linux-x64` и `station-scheme-mcp-linux-x64`;
+* `build-fedora` (контейнер `fedora:latest`) — `.rpm`,
+  `station-scheme-fedora-x64` и `station-scheme-mcp-fedora-x64`.
 
 Итоговый job `publish` скачивает артефакты всех сборок и при необходимости
 публикует их в один GitHub Release. Триггеры:
@@ -602,7 +729,10 @@ Workflow `.github/workflows/rust-release.yml` собирает проект по
 * `workflow_dispatch` — ручной запуск; при `release=true` публикует Release с указанным `tag`.
 
 В каждом job выполняется `cargo test --locked` и `cargo build --release --locked`
-для Rust-сервера. Linux-сборка использует системный `libsqlite3` (в CI ставятся
+для Rust-сервера и MCP-сервера (оба бинарника крейта `station-scheme`);
+`station-scheme-mcp` также кладётся в portable-сборки, отдельным файлом и в
+ресурсы Tauri-установщиков (Windows NSIS, Linux deb/AppImage/RPM).
+Linux-сборка использует системный `libsqlite3` (в CI ставятся
 `libsqlite3-dev` / `sqlite-devel`), а установщики формируются Tauri CLI.
 
 Для локальной сборки на Linux/Fedora нужны зависимости Tauri (Ubuntu:
@@ -634,3 +764,10 @@ sqlite-devel`), затем `cd rust && cargo build --release` и
 * Tauri-оболочка запускает сервер на свободном порту, хранит `schemes.db` и
   `webview2` рядом с `station-scheme-desktop.exe` и завершает дочерний сервер
   через Windows Job Object.
+* MCP-сервер (`station-scheme-mcp`) — отдельный бинарник того же крейта:
+  JSON-RPC 2.0 по stdio, только чтение БД, инструменты поверх `routes`,
+  `reports` и `catalog`. HTTP-транспорт `/mcp` встроен в сервер приложения
+  (Bearer-токен, включается в окне «MCP / ИИ»); настройки лежат в
+  `station-settings.json` рядом с `schemes.db`. Запись из ИИ и встроенный чат
+  в этой версии не реализованы; для несохранённой схемы используйте параметр
+  `scheme`.
