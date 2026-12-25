@@ -6,10 +6,64 @@
 
 from __future__ import annotations
 
+from .catalog import SHUNT_PURPOSES
 from .model import make_element, normalize_scheme
 
 LEN = 6      # длина стрелочного перевода, клеток
 RISE = 2     # смещение на соседний путь, клеток
+
+
+def _apply_isy_aspects(scheme):
+    """Показания маршрутов примера по ИСИ РЖД (п. 14, 16, 19).
+
+    * приём без отклонения по стрелочному переводу — один зелёный огонь
+      (следующий светофор открыт, п. 16.1) или один жёлтый (закрыт, п. 16.3);
+    * приём с отклонением на боковой путь — два жёлтых огня (п. 16.5),
+      с верхним мигающим при открытом следующем светофоре (п. 16.4);
+    * отправление — один зелёный огонь (п. 19.1); с главного пути с
+      отклонением по стрелочному переводу — два жёлтых огня (п. 19.3, 19.4);
+    * маневровый маршрут — один лунно-белый огонь (п. 14 п. 7).
+    """
+    elements = scheme.get("elements") or []
+    by_id = {el.get("id"): el for el in elements}
+    main_tracks = {
+        str(el.get("label") or "") for el in elements
+        if el.get("type") == "track" and el.get("kind") == "main"
+    }
+
+    def next_open(route):
+        nxt = by_id.get(route.get("toSignal"))
+        if not nxt or nxt.get("type") != "signal":
+            return False
+        if str(nxt.get("purpose") or "") in SHUNT_PURPOSES:
+            return False
+        return str(nxt.get("aspect") or "") not in ("", "red", "blue", "off")
+
+    for route in scheme.get("routes") or []:
+        signal = by_id.get(route.get("signal")) or {}
+        purpose = str(signal.get("purpose") or "выходной")
+        if route.get("kind") == "shunting" or purpose in SHUNT_PURPOSES:
+            route["aspect"] = "lunar"
+            continue
+        deviation = any(
+            str(item.get("pos") or "") == "minus"
+            for item in (route.get("switches") or []))
+        route_type = route.get("type")
+        if route_type in ("receive", "through"):
+            if deviation:
+                route["aspect"] = ("two_yellow_blink" if next_open(route)
+                                   else "two_yellow")
+            else:
+                route["aspect"] = "green" if next_open(route) else "yellow"
+        elif route_type == "departure":
+            from_track = str(route.get("fromTrack") or "")
+            if from_track in main_tracks and deviation:
+                route["aspect"] = ("two_yellow_blink" if next_open(route)
+                                   else "two_yellow")
+            else:
+                route["aspect"] = "green"
+        else:
+            route["aspect"] = "green"
 
 
 def _switch(x, y, number, hand="right", branch="down", mark="1/9"):
@@ -52,19 +106,23 @@ def demo_scheme():
     # ---------------- Светофоры ----------------
     # Свойство face — направление, в котором светофор открывает маршрут
     # (left — нечётное, влево; right — чётное, вправо).
+    # Сторона мачты — с правой стороны по направлению движения (п. 8 ИСИ):
+    # при движении влево это «up», при движении вправо — «down».
+    # Входные показывают «два жёлтых огня» — приём на боковой путь с
+    # отклонением по стрелочному переводу (п. 16.5 ИСИ).
     elements += [
         # Входные
         make_element("signal", 56, 0, label="Н", purpose="входной", kind="mast",
-                     face="left", aspect="green", side="up", labelSide="left"),
+                     face="left", aspect="two_yellow", side="up", labelSide="left"),
         make_element("signal", -26, 6, label="Ч", purpose="входной", kind="mast",
-                     face="right", aspect="green", side="down", labelSide="right"),
+                     face="right", aspect="two_yellow", side="down", labelSide="right"),
         # Выходные нечётные (отправление влево)
         make_element("signal", -18, 0, label="Н1", purpose="выходной", kind="mast",
                      face="left", aspect="red", side="up", labelSide="left"),
         make_element("signal", -14, 2, label="Н3", purpose="выходной", kind="mast",
-                     face="left", aspect="red", side="down", labelSide="left"),
+                     face="left", aspect="red", side="up", labelSide="left"),
         make_element("signal", -6, 4, label="Н5", purpose="выходной", kind="mast",
-                     face="left", aspect="red", side="down", labelSide="left"),
+                     face="left", aspect="red", side="up", labelSide="left"),
         # Выходные чётные (отправление вправо)
         make_element("signal", 36, 6, label="Ч2", purpose="выходной", kind="mast",
                      face="right", aspect="green", side="down", labelSide="right"),
@@ -72,9 +130,10 @@ def demo_scheme():
                      face="right", aspect="red", side="down", labelSide="right"),
         make_element("signal", 22, 2, label="Ч6", purpose="выходной", kind="mast",
                      face="right", aspect="red", side="down", labelSide="right"),
-        # Маневровые
+        # Маневровые (один лунно-белый огонь — разрешается маневровому
+        # составу, п. 14 п. 7 ИСИ)
         make_element("signal", 20, 4, label="М2", purpose="маневровый", kind="dwarf",
-                     face="right", aspect="lunar", side="up", labelSide="left"),
+                     face="right", aspect="lunar", side="down", labelSide="left"),
         make_element("signal", 40, 8, label="М4", purpose="маневровый", kind="dwarf",
                      face="left", aspect="lunar", side="up", labelSide="left"),
     ]
@@ -123,6 +182,7 @@ def demo_scheme():
     from .routes import build_routes  # локальный импорт во избежание цикла
 
     scheme["routes"], _ = build_routes(scheme, keep_manual=False)
+    _apply_isy_aspects(scheme)
     return scheme
 
 
@@ -146,15 +206,16 @@ def mini_test_station():
         make_element("switch", 38, 2, number="3", hand="left", branch="up",
                      len=LEN, rise=RISE, mark="1/9", kind="ordinary",
                      labelPos="above"),
-        # Три светофора: входной Н и выходные Ч1, Ч2
+        # Три светофора: входной Н и выходные Ч1, Ч2. Движение вправо —
+        # мачты с правой стороны по направлению движения (side="down", п. 8 ИСИ).
         make_element("signal", -2, 0, label="Н", purpose="входной",
-                     kind="mast", face="right", aspect="green", side="up",
+                     kind="mast", face="right", aspect="two_yellow", side="down",
                      labelSide="left"),
         make_element("signal", 42, 0, label="Ч1", purpose="выходной",
-                     kind="mast", face="right", aspect="red", side="up",
+                     kind="mast", face="right", aspect="red", side="down",
                      labelSide="right"),
         make_element("signal", 42, 2, label="Ч2", purpose="выходной",
-                     kind="mast", face="right", aspect="red", side="up",
+                     kind="mast", face="right", aspect="red", side="down",
                      labelSide="right"),
         # Изолирующие стыки на концах путей
         make_element("insulation", -4, 0),
@@ -178,4 +239,5 @@ def mini_test_station():
     })
     from .routes import build_routes  # локальный импорт во избежание цикла
     scheme["routes"], _ = build_routes(scheme, keep_manual=False)
+    _apply_isy_aspects(scheme)
     return scheme

@@ -95,7 +95,7 @@
 ## Тестовая мини-станция
 
 Для проверки функционала на странице списка схем есть кнопка
-**«+ Тестовая станция (3/3/3)»** (или `POST /api/schemes/test`): она создаёт
+**«+ Демо-станция (3 пути)»** (или `POST /api/schemes/test`): она создаёт
 схему «Мини-станция» с тремя путями (`I`, `2`, `3`), тремя стрелочными
 переводами (`1`, `2`, `3`) и тремя светофорами (`Н`, `Ч1`, `Ч2`),
 изостыками и автоматически собранными маршрутами. На ней удобно проверять
@@ -717,12 +717,13 @@ LayoutSigns рассчитана на общий плюс светофоров (
       "mark": "1/9", "kind": "ordinary", "labelPos": "above" },
     { "id": "9a8b7c", "type": "signal", "x": 56, "y": 0, "label": "Н",
       "purpose": "входной", "kind": "mast", "face": "left", "track": "",
-      "aspect": "green", "side": "up", "lunar": false, "labelSide": "left" }
+      "aspect": "two_yellow", "side": "up", "lunar": false, "blink": false,
+      "labelSide": "left" }
   ],
   "routes": [
     { "id": "r1", "number": "1", "name": "Приём на путь 3",
       "kind": "train", "type": "receive", "direction": "odd",
-      "signal": "9a8b7c", "signalLabel": "Н", "aspect": "green",
+      "signal": "9a8b7c", "signalLabel": "Н", "aspect": "two_yellow",
       "fromTrack": "I", "toTrack": "3", "toSignal": "e1f2a3",
       "switches": [ { "id": "d4e5f6", "pos": "minus" } ],
       "sections": ["IП-4|...", "2СП|...", "3П-3|..."],

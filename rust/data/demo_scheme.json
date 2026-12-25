@@ -16,7 +16,7 @@
   },
   "elements": [
     {
-      "id": "ebdced7cca",
+      "id": "ac46a022df",
       "type": "track",
       "x": -30.0,
       "y": 0.0,
@@ -27,7 +27,7 @@
       "dashed": false
     },
     {
-      "id": "df4a73e9cf",
+      "id": "ce105c6032",
       "type": "track",
       "x": -16.0,
       "y": 2.0,
@@ -38,7 +38,7 @@
       "dashed": false
     },
     {
-      "id": "a839730503",
+      "id": "b5a0d81e86",
       "type": "track",
       "x": -10.0,
       "y": 4.0,
@@ -49,7 +49,7 @@
       "dashed": false
     },
     {
-      "id": "6fdb106d25",
+      "id": "68711dfc1e",
       "type": "track",
       "x": -30.0,
       "y": 6.0,
@@ -60,7 +60,7 @@
       "dashed": false
     },
     {
-      "id": "f137de3eb1",
+      "id": "603cda4741",
       "type": "track",
       "x": 32.0,
       "y": 8.0,
@@ -71,7 +71,7 @@
       "dashed": false
     },
     {
-      "id": "eda4eac50a",
+      "id": "878e982dac",
       "type": "switch",
       "x": -22.0,
       "y": 0.0,
@@ -86,11 +86,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "c047442689",
+      "id": "74fe1da2bd",
       "type": "switch",
       "x": -16.0,
       "y": 6.0,
@@ -105,11 +106,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "eb5fdcae1f",
+      "id": "0dc4b0b657",
       "type": "switch",
       "x": -10.0,
       "y": 2.0,
@@ -124,11 +126,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "8a04b4814f",
+      "id": "18a191b87c",
       "type": "switch",
       "x": -2.0,
       "y": 4.0,
@@ -143,11 +146,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "064e7381bd",
+      "id": "d25325beb1",
       "type": "switch",
       "x": 8.0,
       "y": 4.0,
@@ -162,11 +166,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "d1e281c843",
+      "id": "df47f8dfbe",
       "type": "switch",
       "x": 52.0,
       "y": 0.0,
@@ -181,11 +186,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "c80b7300cb",
+      "id": "869dbaa0d2",
       "type": "switch",
       "x": 26.0,
       "y": 2.0,
@@ -200,11 +206,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "230007e214",
+      "id": "8e4b93beff",
       "type": "switch",
       "x": 40.0,
       "y": 2.0,
@@ -219,11 +226,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "ed1d3deaf9",
+      "id": "c3d45a8206",
       "type": "switch",
       "x": 44.0,
       "y": 6.0,
@@ -238,11 +246,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "2e393d33c1",
+      "id": "00275212b9",
       "type": "switch",
       "x": 26.0,
       "y": 6.0,
@@ -257,11 +266,12 @@
       "labelPos": "above",
       "servoPin": 0,
       "swPin": 0,
+      "pair": "",
       "strAngle": 50,
       "trnAngle": 150
     },
     {
-      "id": "0b33a02ba0",
+      "id": "40c0bf7e8b",
       "type": "signal",
       "x": 56.0,
       "y": 0.0,
@@ -270,14 +280,14 @@
       "kind": "mast",
       "face": "left",
       "track": "",
-      "aspect": "green",
+      "aspect": "two_yellow",
       "side": "up",
       "lunar": false,
       "labelSide": "left",
       "blink": false
     },
     {
-      "id": "33353ec669",
+      "id": "2c12190715",
       "type": "signal",
       "x": -26.0,
       "y": 6.0,
@@ -286,14 +296,14 @@
       "kind": "mast",
       "face": "right",
       "track": "",
-      "aspect": "green",
+      "aspect": "two_yellow",
       "side": "down",
       "lunar": false,
       "labelSide": "right",
       "blink": false
     },
     {
-      "id": "f841ac7349",
+      "id": "844b76a4b9",
       "type": "signal",
       "x": -18.0,
       "y": 0.0,
@@ -309,7 +319,7 @@
       "blink": false
     },
     {
-      "id": "425774188f",
+      "id": "aa7c7bdbb9",
       "type": "signal",
       "x": -14.0,
       "y": 2.0,
@@ -319,13 +329,13 @@
       "face": "left",
       "track": "",
       "aspect": "red",
-      "side": "down",
+      "side": "up",
       "lunar": false,
       "labelSide": "left",
       "blink": false
     },
     {
-      "id": "61f895cc3b",
+      "id": "445af4b8ca",
       "type": "signal",
       "x": -6.0,
       "y": 4.0,
@@ -335,13 +345,13 @@
       "face": "left",
       "track": "",
       "aspect": "red",
-      "side": "down",
+      "side": "up",
       "lunar": false,
       "labelSide": "left",
       "blink": false
     },
     {
-      "id": "61a52ce4a6",
+      "id": "05263e5a36",
       "type": "signal",
       "x": 36.0,
       "y": 6.0,
@@ -357,7 +367,7 @@
       "blink": false
     },
     {
-      "id": "c9f200d765",
+      "id": "47127d8f85",
       "type": "signal",
       "x": 36.0,
       "y": 4.0,
@@ -373,7 +383,7 @@
       "blink": false
     },
     {
-      "id": "83dddc9ca6",
+      "id": "53a4dc65ba",
       "type": "signal",
       "x": 22.0,
       "y": 2.0,
@@ -389,7 +399,7 @@
       "blink": false
     },
     {
-      "id": "04dc9a29ac",
+      "id": "6e9bf11877",
       "type": "signal",
       "x": 20.0,
       "y": 4.0,
@@ -399,13 +409,13 @@
       "face": "right",
       "track": "",
       "aspect": "lunar",
-      "side": "up",
+      "side": "down",
       "lunar": false,
       "labelSide": "left",
       "blink": false
     },
     {
-      "id": "7063f23b3e",
+      "id": "c459bff75e",
       "type": "signal",
       "x": 40.0,
       "y": 8.0,
@@ -421,7 +431,7 @@
       "blink": false
     },
     {
-      "id": "7b9646c324",
+      "id": "f3bc8f78ea",
       "type": "limitpost",
       "x": -13.0,
       "y": 1.0,
@@ -429,7 +439,7 @@
       "side": "up"
     },
     {
-      "id": "ee97a5194f",
+      "id": "2061ca3a21",
       "type": "limitpost",
       "x": 0.0,
       "y": 3.0,
@@ -437,7 +447,7 @@
       "side": "up"
     },
     {
-      "id": "111588bb6b",
+      "id": "5bb2ef7df3",
       "type": "limitpost",
       "x": 34.0,
       "y": 5.0,
@@ -445,35 +455,35 @@
       "side": "up"
     },
     {
-      "id": "7dcf58a7a0",
+      "id": "8a648f0efc",
       "type": "insulation",
       "x": -28.0,
       "y": 0.0,
       "label": ""
     },
     {
-      "id": "34b1e08c28",
+      "id": "174f23332f",
       "type": "insulation",
       "x": -28.0,
       "y": 6.0,
       "label": ""
     },
     {
-      "id": "192fa860ad",
+      "id": "4b492703bc",
       "type": "insulation",
       "x": 54.0,
       "y": 0.0,
       "label": ""
     },
     {
-      "id": "f1cd8d168f",
+      "id": "265deb5a88",
       "type": "insulation",
       "x": 54.0,
       "y": 6.0,
       "label": ""
     },
     {
-      "id": "be7d90a98d",
+      "id": "8884b1e1b3",
       "type": "platform",
       "x": -6.0,
       "y": 0.55,
@@ -483,7 +493,7 @@
       "kind": "passenger"
     },
     {
-      "id": "5cfbd477cc",
+      "id": "619c5834df",
       "type": "platform",
       "x": 20.0,
       "y": 4.3,
@@ -493,7 +503,7 @@
       "kind": "freight"
     },
     {
-      "id": "49121f150c",
+      "id": "004c6c5ee8",
       "type": "bumper",
       "x": 44.0,
       "y": 8.0,
@@ -501,7 +511,7 @@
       "label": "Упор"
     },
     {
-      "id": "704f8b72ab",
+      "id": "935042112f",
       "type": "boundary",
       "x": -30.0,
       "y": 3.0,
@@ -509,7 +519,7 @@
       "h": 10
     },
     {
-      "id": "689543fa7f",
+      "id": "ae8a3fa078",
       "type": "boundary",
       "x": 58.0,
       "y": 3.0,
@@ -517,7 +527,7 @@
       "h": 10
     },
     {
-      "id": "7d3e940cc3",
+      "id": "f9bb732245",
       "type": "arrow",
       "x": -30.0,
       "y": -1.5,
@@ -527,7 +537,7 @@
       "labelPos": "above"
     },
     {
-      "id": "4e6fe4295c",
+      "id": "9cab459131",
       "type": "arrow",
       "x": 58.0,
       "y": -1.5,
@@ -537,7 +547,7 @@
       "labelPos": "above"
     },
     {
-      "id": "56ca478c20",
+      "id": "e548fb5e55",
       "type": "text",
       "x": 14.0,
       "y": -3.6,
@@ -550,21 +560,21 @@
   ],
   "routes": [
     {
-      "id": "0d54cf0124",
+      "id": "1dbfedc20b",
       "number": "1",
       "name": "Отправление с пути 3 на перегон",
       "kind": "train",
       "type": "departure",
-      "signal": "425774188f",
+      "signal": "aa7c7bdbb9",
       "signalLabel": "Н3",
-      "aspect": "red",
+      "aspect": "green",
       "direction": "odd",
       "fromTrack": "3",
       "toTrack": "I",
       "toSignal": "",
       "switches": [
         {
-          "id": "eda4eac50a",
+          "id": "878e982dac",
           "pos": "minus",
           "number": "1"
         }
@@ -575,7 +585,7 @@
         "I|-30.0,0.0;-28.0,0.0|-29.0,0.0"
       ],
       "hostile": [
-        "b2f24361ae"
+        "81cf24a153"
       ],
       "note": "",
       "auto": true,
@@ -604,21 +614,21 @@
       ]
     },
     {
-      "id": "b47e71073f",
+      "id": "0e12707d02",
       "number": "2",
       "name": "Отправление с пути 4 на перегон",
       "kind": "train",
       "type": "departure",
-      "signal": "61f895cc3b",
+      "signal": "445af4b8ca",
       "signalLabel": "Н5",
-      "aspect": "red",
+      "aspect": "green",
       "direction": "odd",
       "fromTrack": "4",
       "toTrack": "II",
       "toSignal": "",
       "switches": [
         {
-          "id": "c047442689",
+          "id": "74fe1da2bd",
           "pos": "minus",
           "number": "3"
         }
@@ -630,11 +640,11 @@
         "II|-30.0,6.0;-28.0,6.0|-29.0,6.0"
       ],
       "hostile": [
-        "1ea75605ab",
-        "b42e3c29d5",
-        "e47c54df6c",
-        "9f04ed703d",
-        "40b1aabc22"
+        "a35f631e5a",
+        "01f46ba366",
+        "c167521691",
+        "95985ab46a",
+        "8c38887a3f"
       ],
       "note": "",
       "auto": true,
@@ -667,36 +677,36 @@
       ]
     },
     {
-      "id": "a3a519a33e",
+      "id": "c42a9ec347",
       "number": "3",
       "name": "Маневровый: 6 → 3",
       "kind": "shunting",
       "type": "shunting",
-      "signal": "7063f23b3e",
+      "signal": "c459bff75e",
       "signalLabel": "М4",
       "aspect": "lunar",
       "direction": "odd",
       "fromTrack": "6",
       "toTrack": "3",
-      "toSignal": "425774188f",
+      "toSignal": "aa7c7bdbb9",
       "switches": [
         {
-          "id": "2e393d33c1",
+          "id": "00275212b9",
           "pos": "minus",
           "number": "10"
         },
         {
-          "id": "064e7381bd",
+          "id": "d25325beb1",
           "pos": "minus",
           "number": "9"
         },
         {
-          "id": "8a04b4814f",
+          "id": "18a191b87c",
           "pos": "plus",
           "number": "7"
         },
         {
-          "id": "eb5fdcae1f",
+          "id": "0dc4b0b657",
           "pos": "minus",
           "number": "5"
         }
@@ -709,12 +719,12 @@
         "3|-14.0,2.0;-4.0,2.0;-4.0,4.0|-8.67,2.33"
       ],
       "hostile": [
-        "cbbdc75f6b",
-        "bdb2a760d9",
-        "b42e3c29d5",
-        "e47c54df6c",
-        "9f04ed703d",
-        "40b1aabc22"
+        "286ae623b3",
+        "186060d90b",
+        "01f46ba366",
+        "c167521691",
+        "95985ab46a",
+        "8c38887a3f"
       ],
       "note": "",
       "auto": true,
@@ -763,31 +773,31 @@
       ]
     },
     {
-      "id": "87c72a56c2",
+      "id": "3867ed6ff8",
       "number": "4",
       "name": "Маневровый: 6 → 4",
       "kind": "shunting",
       "type": "shunting",
-      "signal": "7063f23b3e",
+      "signal": "c459bff75e",
       "signalLabel": "М4",
       "aspect": "lunar",
       "direction": "odd",
       "fromTrack": "6",
       "toTrack": "4",
-      "toSignal": "61f895cc3b",
+      "toSignal": "445af4b8ca",
       "switches": [
         {
-          "id": "2e393d33c1",
+          "id": "00275212b9",
           "pos": "minus",
           "number": "10"
         },
         {
-          "id": "064e7381bd",
+          "id": "d25325beb1",
           "pos": "minus",
           "number": "9"
         },
         {
-          "id": "8a04b4814f",
+          "id": "18a191b87c",
           "pos": "plus",
           "number": "7"
         }
@@ -800,11 +810,11 @@
         "4|-6.0,4.0;-4.0,4.0|-5.0,4.0"
       ],
       "hostile": [
-        "bdb2a760d9",
-        "b42e3c29d5",
-        "e47c54df6c",
-        "9f04ed703d",
-        "40b1aabc22"
+        "186060d90b",
+        "01f46ba366",
+        "c167521691",
+        "95985ab46a",
+        "8c38887a3f"
       ],
       "note": "",
       "auto": true,
@@ -849,12 +859,12 @@
       ]
     },
     {
-      "id": "1ea75605ab",
+      "id": "a35f631e5a",
       "number": "5",
       "name": "Маневровый: 6 → II",
       "kind": "shunting",
       "type": "shunting",
-      "signal": "7063f23b3e",
+      "signal": "c459bff75e",
       "signalLabel": "М4",
       "aspect": "lunar",
       "direction": "odd",
@@ -863,12 +873,12 @@
       "toSignal": "",
       "switches": [
         {
-          "id": "2e393d33c1",
+          "id": "00275212b9",
           "pos": "minus",
           "number": "10"
         },
         {
-          "id": "c047442689",
+          "id": "74fe1da2bd",
           "pos": "plus",
           "number": "3"
         }
@@ -882,11 +892,11 @@
         "II|-30.0,6.0;-28.0,6.0|-29.0,6.0"
       ],
       "hostile": [
-        "b47e71073f",
-        "b42e3c29d5",
-        "e47c54df6c",
-        "9f04ed703d",
-        "40b1aabc22"
+        "0e12707d02",
+        "01f46ba366",
+        "c167521691",
+        "95985ab46a",
+        "8c38887a3f"
       ],
       "note": "",
       "auto": true,
@@ -931,36 +941,36 @@
       ]
     },
     {
-      "id": "cbbdc75f6b",
+      "id": "286ae623b3",
       "number": "6",
       "name": "Приём на путь 3",
       "kind": "train",
       "type": "receive",
-      "signal": "0b33a02ba0",
+      "signal": "40c0bf7e8b",
       "signalLabel": "Н",
-      "aspect": "green",
+      "aspect": "two_yellow",
       "direction": "odd",
       "fromTrack": "I",
       "toTrack": "3",
-      "toSignal": "425774188f",
+      "toSignal": "aa7c7bdbb9",
       "switches": [
         {
-          "id": "d1e281c843",
+          "id": "df47f8dfbe",
           "pos": "minus",
           "number": "2"
         },
         {
-          "id": "230007e214",
+          "id": "8e4b93beff",
           "pos": "plus",
           "number": "6"
         },
         {
-          "id": "c80b7300cb",
+          "id": "869dbaa0d2",
           "pos": "plus",
           "number": "4"
         },
         {
-          "id": "eb5fdcae1f",
+          "id": "0dc4b0b657",
           "pos": "plus",
           "number": "5"
         }
@@ -976,13 +986,13 @@
         "3|-14.0,2.0;-4.0,2.0;-4.0,4.0|-8.67,2.33"
       ],
       "hostile": [
-        "a3a519a33e",
-        "bdb2a760d9",
-        "1a9cc857dc",
-        "e6baf0a0c7",
-        "6837b4a347",
-        "81cfb0aa5d",
-        "b42e3c29d5"
+        "c42a9ec347",
+        "186060d90b",
+        "3dbb1e8969",
+        "bd7cf2caa0",
+        "5bb415f6ea",
+        "068b017b93",
+        "01f46ba366"
       ],
       "note": "",
       "auto": true,
@@ -1043,36 +1053,36 @@
       ]
     },
     {
-      "id": "bdb2a760d9",
+      "id": "186060d90b",
       "number": "7",
       "name": "Приём на путь 4",
       "kind": "train",
       "type": "receive",
-      "signal": "0b33a02ba0",
+      "signal": "40c0bf7e8b",
       "signalLabel": "Н",
-      "aspect": "green",
+      "aspect": "two_yellow",
       "direction": "odd",
       "fromTrack": "I",
       "toTrack": "4",
-      "toSignal": "61f895cc3b",
+      "toSignal": "445af4b8ca",
       "switches": [
         {
-          "id": "d1e281c843",
+          "id": "df47f8dfbe",
           "pos": "minus",
           "number": "2"
         },
         {
-          "id": "230007e214",
+          "id": "8e4b93beff",
           "pos": "minus",
           "number": "6"
         },
         {
-          "id": "064e7381bd",
+          "id": "d25325beb1",
           "pos": "plus",
           "number": "9"
         },
         {
-          "id": "8a04b4814f",
+          "id": "18a191b87c",
           "pos": "plus",
           "number": "7"
         }
@@ -1089,16 +1099,16 @@
         "4|-6.0,4.0;-4.0,4.0|-5.0,4.0"
       ],
       "hostile": [
-        "a3a519a33e",
-        "87c72a56c2",
-        "cbbdc75f6b",
-        "1a9cc857dc",
-        "e6baf0a0c7",
-        "6837b4a347",
-        "afbe9356aa",
-        "81cfb0aa5d",
-        "b42e3c29d5",
-        "e47c54df6c"
+        "c42a9ec347",
+        "3867ed6ff8",
+        "286ae623b3",
+        "3dbb1e8969",
+        "bd7cf2caa0",
+        "5bb415f6ea",
+        "b98a59135b",
+        "068b017b93",
+        "01f46ba366",
+        "c167521691"
       ],
       "note": "",
       "auto": true,
@@ -1163,21 +1173,21 @@
       ]
     },
     {
-      "id": "1a9cc857dc",
+      "id": "3dbb1e8969",
       "number": "8",
       "name": "Приём на путь I",
       "kind": "train",
       "type": "receive",
-      "signal": "0b33a02ba0",
+      "signal": "40c0bf7e8b",
       "signalLabel": "Н",
-      "aspect": "green",
+      "aspect": "yellow",
       "direction": "odd",
       "fromTrack": "I",
       "toTrack": "I",
-      "toSignal": "f841ac7349",
+      "toSignal": "844b76a4b9",
       "switches": [
         {
-          "id": "d1e281c843",
+          "id": "df47f8dfbe",
           "pos": "plus",
           "number": "2"
         }
@@ -1189,10 +1199,10 @@
         "I|-18.0,0.0;-16.0,0.0|-17.0,0.0"
       ],
       "hostile": [
-        "cbbdc75f6b",
-        "bdb2a760d9",
-        "6837b4a347",
-        "81cfb0aa5d"
+        "286ae623b3",
+        "186060d90b",
+        "5bb415f6ea",
+        "068b017b93"
       ],
       "note": "",
       "auto": true,
@@ -1225,21 +1235,21 @@
       ]
     },
     {
-      "id": "b2f24361ae",
+      "id": "81cf24a153",
       "number": "9",
       "name": "Отправление с пути I на перегон",
       "kind": "train",
       "type": "departure",
-      "signal": "f841ac7349",
+      "signal": "844b76a4b9",
       "signalLabel": "Н1",
-      "aspect": "red",
+      "aspect": "green",
       "direction": "odd",
       "fromTrack": "I",
       "toTrack": "I",
       "toSignal": "",
       "switches": [
         {
-          "id": "eda4eac50a",
+          "id": "878e982dac",
           "pos": "plus",
           "number": "1"
         }
@@ -1249,7 +1259,7 @@
         "I|-30.0,0.0;-28.0,0.0|-29.0,0.0"
       ],
       "hostile": [
-        "0d54cf0124"
+        "1dbfedc20b"
       ],
       "note": "",
       "auto": true,
@@ -1274,21 +1284,21 @@
       ]
     },
     {
-      "id": "e6baf0a0c7",
+      "id": "bd7cf2caa0",
       "number": "10",
       "name": "Отправление с пути 3",
       "kind": "train",
       "type": "departure",
-      "signal": "83dddc9ca6",
+      "signal": "53a4dc65ba",
       "signalLabel": "Ч6",
-      "aspect": "red",
+      "aspect": "green",
       "direction": "even",
       "fromTrack": "3",
       "toTrack": "4",
-      "toSignal": "c9f200d765",
+      "toSignal": "47127d8f85",
       "switches": [
         {
-          "id": "c80b7300cb",
+          "id": "869dbaa0d2",
           "pos": "minus",
           "number": "4"
         }
@@ -1299,9 +1309,9 @@
         "4|34.0,4.0;36.0,4.0|35.0,4.0"
       ],
       "hostile": [
-        "cbbdc75f6b",
-        "bdb2a760d9",
-        "6837b4a347"
+        "286ae623b3",
+        "186060d90b",
+        "5bb415f6ea"
       ],
       "note": "",
       "auto": true,
@@ -1330,31 +1340,31 @@
       ]
     },
     {
-      "id": "6837b4a347",
+      "id": "5bb415f6ea",
       "number": "11",
       "name": "Отправление с пути 3 на перегон",
       "kind": "train",
       "type": "departure",
-      "signal": "83dddc9ca6",
+      "signal": "53a4dc65ba",
       "signalLabel": "Ч6",
-      "aspect": "red",
+      "aspect": "green",
       "direction": "even",
       "fromTrack": "3",
       "toTrack": "I",
       "toSignal": "",
       "switches": [
         {
-          "id": "c80b7300cb",
+          "id": "869dbaa0d2",
           "pos": "plus",
           "number": "4"
         },
         {
-          "id": "230007e214",
+          "id": "8e4b93beff",
           "pos": "plus",
           "number": "6"
         },
         {
-          "id": "d1e281c843",
+          "id": "df47f8dfbe",
           "pos": "minus",
           "number": "2"
         }
@@ -1368,11 +1378,11 @@
         "I|56.0,0.0;58.0,0.0|57.0,0.0"
       ],
       "hostile": [
-        "cbbdc75f6b",
-        "bdb2a760d9",
-        "1a9cc857dc",
-        "e6baf0a0c7",
-        "81cfb0aa5d"
+        "286ae623b3",
+        "186060d90b",
+        "3dbb1e8969",
+        "bd7cf2caa0",
+        "068b017b93"
       ],
       "note": "",
       "auto": true,
@@ -1421,18 +1431,18 @@
       ]
     },
     {
-      "id": "afbe9356aa",
+      "id": "b98a59135b",
       "number": "12",
       "name": "Маневровый: 4 → 4",
       "kind": "shunting",
       "type": "shunting",
-      "signal": "04dc9a29ac",
+      "signal": "6e9bf11877",
       "signalLabel": "М2",
       "aspect": "lunar",
       "direction": "even",
       "fromTrack": "4",
       "toTrack": "4",
-      "toSignal": "c9f200d765",
+      "toSignal": "47127d8f85",
       "switches": [],
       "sections": [
         "4|20.0,4.0;32.0,4.0|26.0,4.0",
@@ -1440,7 +1450,7 @@
         "4|34.0,4.0;36.0,4.0|35.0,4.0"
       ],
       "hostile": [
-        "bdb2a760d9"
+        "186060d90b"
       ],
       "note": "",
       "auto": true,
@@ -1465,12 +1475,12 @@
       ]
     },
     {
-      "id": "81cfb0aa5d",
+      "id": "068b017b93",
       "number": "13",
       "name": "Маневровый: 4 → I",
       "kind": "shunting",
       "type": "shunting",
-      "signal": "04dc9a29ac",
+      "signal": "6e9bf11877",
       "signalLabel": "М2",
       "aspect": "lunar",
       "direction": "even",
@@ -1479,12 +1489,12 @@
       "toSignal": "",
       "switches": [
         {
-          "id": "230007e214",
+          "id": "8e4b93beff",
           "pos": "minus",
           "number": "6"
         },
         {
-          "id": "d1e281c843",
+          "id": "df47f8dfbe",
           "pos": "minus",
           "number": "2"
         }
@@ -1498,10 +1508,10 @@
         "I|56.0,0.0;58.0,0.0|57.0,0.0"
       ],
       "hostile": [
-        "cbbdc75f6b",
-        "bdb2a760d9",
-        "1a9cc857dc",
-        "6837b4a347"
+        "286ae623b3",
+        "186060d90b",
+        "3dbb1e8969",
+        "5bb415f6ea"
       ],
       "note": "",
       "auto": true,
@@ -1546,21 +1556,21 @@
       ]
     },
     {
-      "id": "f16acf0dde",
+      "id": "e568347d40",
       "number": "14",
       "name": "Отправление с пути 4 на перегон",
       "kind": "train",
       "type": "departure",
-      "signal": "c9f200d765",
+      "signal": "47127d8f85",
       "signalLabel": "Ч4",
-      "aspect": "red",
+      "aspect": "green",
       "direction": "even",
       "fromTrack": "4",
       "toTrack": "II",
       "toSignal": "",
       "switches": [
         {
-          "id": "ed1d3deaf9",
+          "id": "c3d45a8206",
           "pos": "minus",
           "number": "8"
         }
@@ -1571,7 +1581,7 @@
         "II|54.0,6.0;58.0,6.0|56.0,6.0"
       ],
       "hostile": [
-        "4c33255e8e"
+        "b927e4364c"
       ],
       "note": "",
       "auto": true,
@@ -1600,26 +1610,26 @@
       ]
     },
     {
-      "id": "b42e3c29d5",
+      "id": "01f46ba366",
       "number": "15",
       "name": "Приём на путь 3",
       "kind": "train",
       "type": "receive",
-      "signal": "33353ec669",
+      "signal": "2c12190715",
       "signalLabel": "Ч",
-      "aspect": "green",
+      "aspect": "two_yellow",
       "direction": "even",
       "fromTrack": "II",
       "toTrack": "3",
-      "toSignal": "83dddc9ca6",
+      "toSignal": "53a4dc65ba",
       "switches": [
         {
-          "id": "c047442689",
+          "id": "74fe1da2bd",
           "pos": "minus",
           "number": "3"
         },
         {
-          "id": "8a04b4814f",
+          "id": "18a191b87c",
           "pos": "minus",
           "number": "7"
         }
@@ -1632,15 +1642,15 @@
         "3|4.0,2.0;22.0,2.0|13.0,2.0"
       ],
       "hostile": [
-        "b47e71073f",
-        "a3a519a33e",
-        "87c72a56c2",
-        "1ea75605ab",
-        "cbbdc75f6b",
-        "bdb2a760d9",
-        "e47c54df6c",
-        "9f04ed703d",
-        "40b1aabc22"
+        "0e12707d02",
+        "c42a9ec347",
+        "3867ed6ff8",
+        "a35f631e5a",
+        "286ae623b3",
+        "186060d90b",
+        "c167521691",
+        "95985ab46a",
+        "8c38887a3f"
       ],
       "note": "",
       "auto": true,
@@ -1681,31 +1691,31 @@
       ]
     },
     {
-      "id": "e47c54df6c",
+      "id": "c167521691",
       "number": "16",
       "name": "Приём на путь 4",
       "kind": "train",
       "type": "receive",
-      "signal": "33353ec669",
+      "signal": "2c12190715",
       "signalLabel": "Ч",
-      "aspect": "green",
+      "aspect": "two_yellow",
       "direction": "even",
       "fromTrack": "II",
       "toTrack": "4",
-      "toSignal": "04dc9a29ac",
+      "toSignal": "6e9bf11877",
       "switches": [
         {
-          "id": "c047442689",
+          "id": "74fe1da2bd",
           "pos": "minus",
           "number": "3"
         },
         {
-          "id": "8a04b4814f",
+          "id": "18a191b87c",
           "pos": "plus",
           "number": "7"
         },
         {
-          "id": "064e7381bd",
+          "id": "d25325beb1",
           "pos": "plus",
           "number": "9"
         }
@@ -1719,14 +1729,14 @@
         "4|14.0,4.0;20.0,4.0|17.0,4.0"
       ],
       "hostile": [
-        "b47e71073f",
-        "a3a519a33e",
-        "87c72a56c2",
-        "1ea75605ab",
-        "bdb2a760d9",
-        "b42e3c29d5",
-        "9f04ed703d",
-        "40b1aabc22"
+        "0e12707d02",
+        "c42a9ec347",
+        "3867ed6ff8",
+        "a35f631e5a",
+        "186060d90b",
+        "01f46ba366",
+        "95985ab46a",
+        "8c38887a3f"
       ],
       "note": "",
       "auto": true,
@@ -1775,26 +1785,26 @@
       ]
     },
     {
-      "id": "9f04ed703d",
+      "id": "95985ab46a",
       "number": "17",
       "name": "Приём на путь 6",
       "kind": "train",
       "type": "receive",
-      "signal": "33353ec669",
+      "signal": "2c12190715",
       "signalLabel": "Ч",
-      "aspect": "green",
+      "aspect": "two_yellow",
       "direction": "even",
       "fromTrack": "II",
       "toTrack": "6",
       "toSignal": "",
       "switches": [
         {
-          "id": "c047442689",
+          "id": "74fe1da2bd",
           "pos": "plus",
           "number": "3"
         },
         {
-          "id": "2e393d33c1",
+          "id": "00275212b9",
           "pos": "minus",
           "number": "10"
         }
@@ -1807,13 +1817,13 @@
         "6|40.0,8.0;44.0,8.0|42.0,8.0"
       ],
       "hostile": [
-        "b47e71073f",
-        "a3a519a33e",
-        "87c72a56c2",
-        "1ea75605ab",
-        "b42e3c29d5",
-        "e47c54df6c",
-        "40b1aabc22"
+        "0e12707d02",
+        "c42a9ec347",
+        "3867ed6ff8",
+        "a35f631e5a",
+        "01f46ba366",
+        "c167521691",
+        "8c38887a3f"
       ],
       "note": "",
       "auto": true,
@@ -1854,26 +1864,26 @@
       ]
     },
     {
-      "id": "40b1aabc22",
+      "id": "8c38887a3f",
       "number": "18",
       "name": "Приём на путь II",
       "kind": "train",
       "type": "receive",
-      "signal": "33353ec669",
+      "signal": "2c12190715",
       "signalLabel": "Ч",
       "aspect": "green",
       "direction": "even",
       "fromTrack": "II",
       "toTrack": "II",
-      "toSignal": "61a52ce4a6",
+      "toSignal": "05263e5a36",
       "switches": [
         {
-          "id": "c047442689",
+          "id": "74fe1da2bd",
           "pos": "plus",
           "number": "3"
         },
         {
-          "id": "2e393d33c1",
+          "id": "00275212b9",
           "pos": "plus",
           "number": "10"
         }
@@ -1885,13 +1895,13 @@
         "II|32.0,6.0;36.0,6.0|34.0,6.0"
       ],
       "hostile": [
-        "b47e71073f",
-        "a3a519a33e",
-        "87c72a56c2",
-        "1ea75605ab",
-        "b42e3c29d5",
-        "e47c54df6c",
-        "9f04ed703d"
+        "0e12707d02",
+        "c42a9ec347",
+        "3867ed6ff8",
+        "a35f631e5a",
+        "01f46ba366",
+        "c167521691",
+        "95985ab46a"
       ],
       "note": "",
       "auto": true,
@@ -1928,12 +1938,12 @@
       ]
     },
     {
-      "id": "4c33255e8e",
+      "id": "b927e4364c",
       "number": "19",
       "name": "Отправление с пути II на перегон",
       "kind": "train",
       "type": "departure",
-      "signal": "61a52ce4a6",
+      "signal": "05263e5a36",
       "signalLabel": "Ч2",
       "aspect": "green",
       "direction": "even",
@@ -1942,7 +1952,7 @@
       "toSignal": "",
       "switches": [
         {
-          "id": "ed1d3deaf9",
+          "id": "c3d45a8206",
           "pos": "plus",
           "number": "8"
         }
@@ -1953,7 +1963,7 @@
         "II|54.0,6.0;58.0,6.0|56.0,6.0"
       ],
       "hostile": [
-        "f16acf0dde"
+        "e568347d40"
       ],
       "note": "",
       "auto": true,

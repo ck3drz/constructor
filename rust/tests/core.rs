@@ -153,7 +153,7 @@ fn simulide_sim1_connections_and_errors() {
     assert!(result["filename"].as_str().unwrap().ends_with(".sim1"));
     assert_eq!(sim1.matches("itemtype=\"Subcircuit\"").count(), 1);
     assert_eq!(sim1.matches("itemtype=\"Servo\"").count(), 3);
-    assert_eq!(sim1.matches("itemtype=\"Led\"").count(), 9);
+    assert_eq!(sim1.matches("itemtype=\"Led\"").count(), 10);
     // 1 переключатель стрелок + 3 переключателя светофоров
     assert_eq!(sim1.matches("itemtype=\"Switch\"").count(), 4);
     assert_eq!(sim1.matches("itemtype=\"I2CToParallel\"").count(), 0);
@@ -163,11 +163,12 @@ fn simulide_sim1_connections_and_errors() {
         "startpinid=\"Servo-3-in2\" endpinid=\"Uno-1-11\"",
         "startpinid=\"Switch-1-pinP0\" endpinid=\"Uno-1-5\"",
         "startpinid=\"Switch-2-pinP0\" endpinid=\"Uno-1-12\"",
-        "startpinid=\"Switch-3-pinP0\" endpinid=\"Uno-1-A3\"",
-        "startpinid=\"Switch-4-pinP0\" endpinid=\"Uno-1-A4\"",
+        "startpinid=\"Switch-3-pinP0\" endpinid=\"Uno-1-A4\"",
+        "startpinid=\"Switch-4-pinP0\" endpinid=\"Uno-1-A5\"",
         "startpinid=\"Led-1-rPin\" endpinid=\"Uno-1-2\"",
         "startpinid=\"Led-7-rPin\" endpinid=\"Uno-1-A0\"",
         "startpinid=\"Led-9-rPin\" endpinid=\"Uno-1-A2\"",
+        "startpinid=\"Led-10-rPin\" endpinid=\"Uno-1-A3\"",
     ] {
         assert!(sim1.contains(needle), "нет связи: {needle}");
     }
@@ -176,15 +177,15 @@ fn simulide_sim1_connections_and_errors() {
     assert!(sim1.contains("Servo-3-in1"));
     assert!(sim1.contains("Switch-1-switch0pinN"));
     assert!(sim1.contains("Led-9-lPin"));
+    assert!(sim1.contains("Led-10-lPin"));
 
     let per_arrow = simulide_gen::generate(&scheme, "per-arrow", None, "auto").unwrap();
     let per_sim1 = per_arrow["sim1"].as_str().unwrap();
-    // 3 переключателя стрелок + 2 переключателя светофоров (третьему не хватило пинов)
-    assert_eq!(per_sim1.matches("itemtype=\"Switch\"").count(), 5);
+    // 3 переключателя стрелок + 1 переключатель светофоров
+    assert_eq!(per_sim1.matches("itemtype=\"Switch\"").count(), 4);
     assert!(per_sim1.contains("startpinid=\"Switch-2-pinP0\" endpinid=\"Uno-1-6\""));
     assert!(per_sim1.contains("startpinid=\"Switch-3-pinP0\" endpinid=\"Uno-1-7\""));
     assert!(per_sim1.contains("startpinid=\"Switch-4-pinP0\" endpinid=\"Uno-1-12\""));
-    assert!(per_sim1.contains("startpinid=\"Switch-5-pinP0\" endpinid=\"Uno-1-A5\""));
 
     // PCF8574 заменяется компонентами I2CToParallel на шине A4/A5
     let demo_scheme = demo::demo_scheme();
@@ -198,6 +199,7 @@ fn simulide_sim1_connections_and_errors() {
     }
     assert!(demo_sim1.contains("startpinid=\"Led-1-rPin\" endpinid=\"I2CToParallel-1-out0\""));
     assert!(demo_sim1.contains("startpinid=\"Led-28-rPin\" endpinid=\"I2CToParallel-4-out3\""));
+    assert!(demo_sim1.contains("startpinid=\"Led-30-rPin\" endpinid=\"I2CToParallel-4-out5\""));
     assert!(demo_sim1.contains("startpinid=\"Uno-1-A4\" endpinid=\"Node-"));
     assert!(demo_sim1.contains("startpinid=\"Uno-1-A5\" endpinid=\"Node-"));
     assert!(demo_sim1.contains("I2CToParallel-1-in0"));
