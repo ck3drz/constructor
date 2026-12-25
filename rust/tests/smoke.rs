@@ -67,6 +67,6 @@ fn arduino_bundle_smoke() {
     assert!(bundle.filename.ends_with("-arduino.zip"));
     assert!(bundle.files.iter().any(|f| f.ends_with("/station/station.ino")));
     assert!(bundle.files.iter().any(|f| f.ends_with("/libraries/LayoutSigns/LayoutSigns.h")));
-    let mut archive = zip::ZipArchive::new(Cursor::new(bundle.bytes)).expect("валидный ZIP");
+    let archive = zip::ZipArchive::new(Cursor::new(bundle.bytes)).expect("валидный ZIP");
     assert!(archive.len() >= 10);
 }

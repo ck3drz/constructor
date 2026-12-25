@@ -128,7 +128,40 @@ pub fn normalize_element(raw: &Value, seen_ids: &mut std::collections::HashSet<S
     for (k, v) in coerce_props(type_name, raw) {
         element.insert(k, v);
     }
+    if type_name == "signal" {
+        migrate_signal(&mut element, raw_obj);
+    }
     Some(Value::Object(element))
+}
+
+/// Python-подобная проверка истинности значения JSON.
+fn py_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().map(|v| v != 0.0).unwrap_or(false),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+/// Переносит старую сигнализацию схем к типам и показаниям ИСИ.
+fn migrate_signal(element: &mut Map<String, Value>, raw: &Map<String, Value>) {
+    let legacy = match raw.get("purpose") {
+        Some(v) if py_truthy(Some(v)) => value_to_string(v),
+        _ => String::new(),
+    };
+    if let Some((purpose, aspect)) = catalog::legacy_purpose(&legacy) {
+        element.insert("purpose".into(), Value::String(purpose.to_string()));
+        let raw_aspect = match raw.get("aspect") {
+            Some(v) if py_truthy(Some(v)) => value_to_string(v),
+            _ => String::new(),
+        };
+        if raw_aspect.is_empty() || raw_aspect == "lunar" || raw_aspect == "off" {
+            element.insert("aspect".into(), Value::String(aspect.to_string()));
+        }
+    }
 }
 
 pub fn normalize_route(raw: &Value, seen_ids: &mut std::collections::HashSet<String>) -> Option<Value> {

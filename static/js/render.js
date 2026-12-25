@@ -34,13 +34,15 @@ window.Rail = window.Rail || {};
     deadend: { w: 2.2, dash: '3 3' },
   };
 
+  // Цвета линз: (горит, не горит). Роли — как в каталоге (ИСИ РЖД)
   const LENS = {
     red: ['#e02b2b', '#f6b0b0'],
     yellow: ['#f0a92a', '#f8dda6'],
+    yellow2: ['#f0a92a', '#f8dda6'],
     green: ['#1f9d55', '#a8dcbd'],
     lunar: ['#8fc6f0', '#cfe6fa'],
+    blue: ['#2f6fe0', '#b9cdf5'],
   };
-  const LENS_ORDER = ['red', 'yellow', 'green'];
 
   function mk(name, attrs) {
     const node = document.createElementNS(SVG_NS, name);
@@ -206,7 +208,8 @@ window.Rail = window.Rail || {};
     const x = +el.x, y = +el.y;
     const side = Rail.prop(el, 'side', 'up') === 'up' ? -1 : 1;
     const dwarf = Rail.prop(el, 'kind', 'mast') === 'dwarf';
-    const aspect = Rail.prop(el, 'aspect', 'green');
+    const lamps = Rail.signalLampKinds(el);      // роли линз по ИСИ РЖД
+    const lit = Rail.signalAspectLamps(el);      // горящие и мигающий огни
     const m = Rail.signalMetrics(el);
     let centerY;
     if (dwarf) {
@@ -219,22 +222,24 @@ window.Rail = window.Rail || {};
     out.push(rect(x - m.head_w / 2, top, m.head_w, m.head_h,
       { fill: THEME.head, stroke: THEME.headEdge, width: 1, rx: 2 }, g));
 
-    const litIndex = { red: 0, yellow: 1, green: 2, lunar: 2 }[aspect];
     const lensPx = m.lens * g;   // метрики заданы в клетках, circle() ждёт пиксели
-    LENS_ORDER.forEach(function (name, i) {
-      const cy = top + m.head_h * (i + 0.5) / 3;
-      let pair = LENS[name];
-      if (aspect === 'lunar' && i === 2) pair = LENS.lunar;
-      const isLit = litIndex === i && aspect !== 'off';
+    const count = Math.max(lamps.length, 1);
+    lamps.forEach(function (role, i) {
+      const cy = top + m.head_h * (i + 0.5) / count;
+      const pair = LENS[role] || LENS.green;
+      const isLit = lit.active.indexOf(i) >= 0;
       if (isLit) out.push(circle(x, cy, lensPx * 2.4, { fill: pair[0], opacity: 0.2 }, g));
-      out.push(circle(x, cy, lensPx,
-        { fill: isLit ? pair[0] : pair[1], stroke: THEME.headEdge, width: 0.7 }, g));
+      const lamp = circle(x, cy, lensPx,
+        { fill: isLit ? pair[0] : pair[1], stroke: THEME.headEdge, width: 0.7 }, g);
+      if (isLit && i === lit.blink) {
+        // Мигающий огонь (жёлтый мигающий, верхний мигающий, зелёный мигающий,
+        // пригласительный лунно-белый мигающий)
+        lamp.appendChild(mk('animate', {
+          attributeName: 'opacity', values: '1;0.15;1', dur: '1s', repeatCount: 'indefinite',
+        }));
+      }
+      out.push(lamp);
     });
-
-    if (Rail.prop(el, 'lunar', false) && aspect !== 'lunar') {
-      out.push(circle(x, top + m.head_h * 1.1, lensPx,
-        { fill: '#cfe6fa', stroke: THEME.headEdge, width: 0.7 }, g));
-    }
 
     const face = Rail.prop(el, 'face', 'left') === 'left' ? -1 : 1;
     out.push(line([x + face * m.head_w / 2, centerY],

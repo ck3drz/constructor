@@ -24,8 +24,16 @@ const MAX_EDGES_PER_PATH: usize = 80;
 const MAX_ROUTES: usize = 400;
 
 const SECTION_SPLIT_TYPES: [&str; 2] = ["insulation", "signal"];
-const NO_ROUTE_PURPOSES: [&str; 4] =
-    ["повторительный", "заградительный", "пригласительный", "горочный"];
+const NO_ROUTE_PURPOSES: [&str; 8] = [
+    "повторительный",
+    "заградительный",
+    "предупредительный",
+    "прикрытия",
+    "локомотивный",
+    "въездной",
+    "технологический",
+    "горочный",
+];
 
 const ROUTE_TYPE_ORDER: [&str; 6] = [
     "receive",
@@ -174,6 +182,7 @@ fn route_kind_type(purpose: &str) -> (String, String) {
         "входной" => ("train", "receive"),
         "выходной" => ("train", "departure"),
         "маршрутный" => ("train", "through"),
+        "проходной" => ("train", "through"),
         "маневровый" => ("shunting", "shunting"),
         "горочный" => ("shunting", "hump"),
         "поездной" => ("train", "receive"),

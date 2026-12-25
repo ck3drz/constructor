@@ -1,5 +1,5 @@
 use serde_json::json;
-use station_scheme::{arduino_gen, catalog, db, demo, geometry, model, reports, routes, simuledu_tz};
+use station_scheme::{arduino_gen, catalog, db, demo, geometry, model, reports, routes, simuledu_tz, simulide_gen};
 
 #[test]
 fn catalog_contains_required_element_types() {
@@ -140,4 +140,75 @@ fn simuledu_tz_contains_primitive_devices() {
     assert!(text.contains("СВЕТОФОР"));
     assert!(text.contains("СЕРВОПРИВОДЫ"));
     assert!(result["tz"]["devices"].as_array().unwrap().len() >= 7);
+}
+
+
+#[test]
+fn simulide_sim1_connections_and_errors() {
+    let scheme = demo::mini_test_station();
+    let result = simulide_gen::generate(&scheme, "toggle", None, "auto")
+        .expect("схема SimulIDE для мини-станции должна генерироваться");
+    let sim1 = result["sim1"].as_str().unwrap();
+    assert_eq!(result["sim1"], result["code"]);
+    assert!(result["filename"].as_str().unwrap().ends_with(".sim1"));
+    assert_eq!(sim1.matches("itemtype=\"Subcircuit\"").count(), 1);
+    assert_eq!(sim1.matches("itemtype=\"Servo\"").count(), 3);
+    assert_eq!(sim1.matches("itemtype=\"Led\"").count(), 9);
+    // 1 переключатель стрелок + 3 переключателя светофоров
+    assert_eq!(sim1.matches("itemtype=\"Switch\"").count(), 4);
+    assert_eq!(sim1.matches("itemtype=\"I2CToParallel\"").count(), 0);
+    for needle in [
+        "startpinid=\"Servo-1-in2\" endpinid=\"Uno-1-9\"",
+        "startpinid=\"Servo-2-in2\" endpinid=\"Uno-1-10\"",
+        "startpinid=\"Servo-3-in2\" endpinid=\"Uno-1-11\"",
+        "startpinid=\"Switch-1-pinP0\" endpinid=\"Uno-1-5\"",
+        "startpinid=\"Switch-2-pinP0\" endpinid=\"Uno-1-12\"",
+        "startpinid=\"Switch-3-pinP0\" endpinid=\"Uno-1-A3\"",
+        "startpinid=\"Switch-4-pinP0\" endpinid=\"Uno-1-A4\"",
+        "startpinid=\"Led-1-rPin\" endpinid=\"Uno-1-2\"",
+        "startpinid=\"Led-7-rPin\" endpinid=\"Uno-1-A0\"",
+        "startpinid=\"Led-9-rPin\" endpinid=\"Uno-1-A2\"",
+    ] {
+        assert!(sim1.contains(needle), "нет связи: {needle}");
+    }
+    assert!(sim1.contains("Uno-1-5V0"));
+    assert!(sim1.contains("Uno-1-GND0"));
+    assert!(sim1.contains("Servo-3-in1"));
+    assert!(sim1.contains("Switch-1-switch0pinN"));
+    assert!(sim1.contains("Led-9-lPin"));
+
+    let per_arrow = simulide_gen::generate(&scheme, "per-arrow", None, "auto").unwrap();
+    let per_sim1 = per_arrow["sim1"].as_str().unwrap();
+    // 3 переключателя стрелок + 2 переключателя светофоров (третьему не хватило пинов)
+    assert_eq!(per_sim1.matches("itemtype=\"Switch\"").count(), 5);
+    assert!(per_sim1.contains("startpinid=\"Switch-2-pinP0\" endpinid=\"Uno-1-6\""));
+    assert!(per_sim1.contains("startpinid=\"Switch-3-pinP0\" endpinid=\"Uno-1-7\""));
+    assert!(per_sim1.contains("startpinid=\"Switch-4-pinP0\" endpinid=\"Uno-1-12\""));
+    assert!(per_sim1.contains("startpinid=\"Switch-5-pinP0\" endpinid=\"Uno-1-A5\""));
+
+    // PCF8574 заменяется компонентами I2CToParallel на шине A4/A5
+    let demo_scheme = demo::demo_scheme();
+    let demo_result = simulide_gen::generate(&demo_scheme, "toggle", None, "auto").unwrap();
+    assert_eq!(demo_result["signalMode"].as_str().unwrap(), "auto");
+    assert_eq!(demo_result["pcfModules"].as_array().unwrap().len(), 4);
+    let demo_sim1 = demo_result["sim1"].as_str().unwrap();
+    assert_eq!(demo_sim1.matches("itemtype=\"I2CToParallel\"").count(), 4);
+    for address in ["32", "33", "34", "35"] {
+        assert!(demo_sim1.contains(&format!("Control_Code=\"{}\"", address)));
+    }
+    assert!(demo_sim1.contains("startpinid=\"Led-1-rPin\" endpinid=\"I2CToParallel-1-out0\""));
+    assert!(demo_sim1.contains("startpinid=\"Led-28-rPin\" endpinid=\"I2CToParallel-4-out3\""));
+    assert!(demo_sim1.contains("startpinid=\"Uno-1-A4\" endpinid=\"Node-"));
+    assert!(demo_sim1.contains("startpinid=\"Uno-1-A5\" endpinid=\"Node-"));
+    assert!(demo_sim1.contains("I2CToParallel-1-in0"));
+    assert!(demo_sim1.contains("I2CToParallel-4-in1"));
+
+    let forced = simulide_gen::generate(&scheme, "toggle", None, "pcf").unwrap();
+    assert_eq!(forced["pcfModules"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        forced["sim1"].as_str().unwrap().matches("itemtype=\"I2CToParallel\"").count(),
+        2
+    );
+    assert!(simulide_gen::build_sim1(&demo_scheme, "toggle", None, "arduino").is_err());
+    assert!(simulide_gen::build_sim1(&model::blank_scheme(None), "toggle", None, "auto").is_err());
 }

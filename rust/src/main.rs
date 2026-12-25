@@ -17,7 +17,7 @@ use minijinja::Value as MiniValue;
 use serde_json::{json, Value};
 use tower_http::services::ServeDir;
 
-use station_scheme::{arduino_bundle, arduino_gen, catalog, db, demo, model, render_svg, reports, routes, simuledu_tz};
+use station_scheme::{arduino_bundle, arduino_gen, catalog, db, demo, model, render_svg, reports, routes, simuledu_tz, simulide_gen};
 
 #[derive(Clone)]
 struct AppState {
@@ -549,6 +549,91 @@ async fn api_arduino_zip_payload(Query(q): Query<HashMap<String, String>>, body:
     }
 }
 
+async fn api_export_simulide(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let Some(record) = state.db.get_scheme(&id).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))? else {
+        return Ok(err(StatusCode::NOT_FOUND, "Схема не найдена").into_response());
+    };
+    let sw_mode = q_str(&q, "sw_mode", "toggle");
+    let sw_pin = q.get("sw_pin").and_then(|v| v.parse::<i32>().ok());
+    let signal_mode = q_str(&q, "signal_mode", "auto");
+    match simulide_gen::generate(&record["scheme"], &sw_mode, sw_pin, &signal_mode) {
+        Ok(result) => {
+            let title = record["scheme"]["meta"]["title"].as_str().unwrap_or("station");
+            let filename = if q_bool(&q, "download") { Some(format!("{title}.sim1")) } else { None };
+            text_response(
+                StatusCode::OK,
+                "text/plain; charset=utf-8",
+                result["sim1"].as_str().unwrap_or("").to_string(),
+                filename.as_deref(),
+            )
+        }
+        Err(e) => Ok(err(StatusCode::UNPROCESSABLE_ENTITY, e).into_response()),
+    }
+}
+
+async fn api_simulide_payload(
+    Query(q): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
+) -> ApiResult {
+    let payload = parse_body(&body);
+    let scheme = model::normalize_scheme(&scheme_from_payload(&payload));
+    let sw_mode = payload
+        .get("sw_mode")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| q_str(&q, "sw_mode", "toggle"));
+    let sw_pin = payload
+        .get("sw_pin")
+        .and_then(|v| v.as_i64())
+        .map(|v| v as i32)
+        .or_else(|| q.get("sw_pin").and_then(|v| v.parse::<i32>().ok()));
+    let signal_mode = payload
+        .get("signal_mode")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| q_str(&q, "signal_mode", "auto"));
+    match simulide_gen::generate(&scheme, &sw_mode, sw_pin, &signal_mode) {
+        Ok(result) => ok_json(result),
+        Err(e) => Ok(err(StatusCode::UNPROCESSABLE_ENTITY, e).into_response()),
+    }
+}
+
+async fn api_simulide_sim1_payload(
+    Query(q): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
+) -> ApiResult {
+    let payload = parse_body(&body);
+    let scheme = model::normalize_scheme(&scheme_from_payload(&payload));
+    let sw_mode = payload
+        .get("sw_mode")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| q_str(&q, "sw_mode", "toggle"));
+    let sw_pin = payload
+        .get("sw_pin")
+        .and_then(|v| v.as_i64())
+        .map(|v| v as i32)
+        .or_else(|| q.get("sw_pin").and_then(|v| v.parse::<i32>().ok()));
+    let signal_mode = payload
+        .get("signal_mode")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| q_str(&q, "signal_mode", "auto"));
+    match simulide_gen::generate(&scheme, &sw_mode, sw_pin, &signal_mode) {
+        Ok(result) => text_response(
+            StatusCode::OK,
+            "text/plain; charset=utf-8",
+            result["sim1"].as_str().unwrap_or("").to_string(),
+            None,
+        ),
+        Err(e) => Ok(err(StatusCode::UNPROCESSABLE_ENTITY, e).into_response()),
+    }
+}
+
 async fn api_simuledu(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -653,6 +738,9 @@ async fn main() {
         .route("/api/arduino.zip", post(api_arduino_zip_payload))
         .route("/api/schemes/:id/simuledu-tz", get(api_simuledu))
         .route("/api/simuledu-tz", post(api_simuledu_payload))
+        .route("/api/schemes/:id/simulide.sim1", get(api_export_simulide))
+        .route("/api/simulide.sim1", post(api_simulide_sim1_payload))
+        .route("/api/simulide", post(api_simulide_payload))
         .nest_service("/static", ServeDir::new(static_dir()))
         .with_state(state);
 

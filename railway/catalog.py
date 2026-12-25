@@ -45,30 +45,153 @@ TRACK_KINDS = sel(
     "station",
 )
 
+#: Показания светофоров по ИСИ (приложение № 1 к ПТЭ, приказ Минтранса РФ
+#: от 23.06.2022 № 250): п. 14 — основные значения сигналов, п. 18 —
+#: пригласительный сигнал (один лунно-белый мигающий огонь).
 SIGNAL_ASPECTS = sel(
     [
-        ("green", "Зелёный"),
-        ("yellow", "Жёлтый"),
-        ("red", "Красный"),
-        ("lunar", "Лунно-белый"),
+        ("green", "Один зелёный огонь"),
+        ("yellow_blink", "Один жёлтый мигающий огонь"),
+        ("yellow", "Один жёлтый огонь"),
+        ("two_yellow_blink", "Два жёлтых огня, верхний мигающий"),
+        ("two_yellow", "Два жёлтых огня"),
+        ("red", "Один красный огонь"),
+        ("lunar", "Один лунно-белый огонь"),
+        ("lunar_blink", "Один лунно-белый мигающий огонь (пригласительный)"),
+        ("blue", "Один синий огонь"),
+        ("green_blink", "Один зелёный мигающий огонь"),
+        ("green_yellow", "Один зелёный и один жёлтый огни"),
         ("off", "Погашен"),
     ],
     "green",
 )
 
+#: Типы светофоров по назначению (п. 6 ИСИ). Пригласительный сигнал —
+#: это показание входного, маршрутного или выходного светофора, а не тип.
 SIGNAL_PURPOSES = sel(
     [
         ("входной", "Входной"),
         ("выходной", "Выходной"),
         ("маршрутный", "Маршрутный"),
+        ("проходной", "Проходной"),
+        ("прикрытия", "Прикрытия"),
+        ("заградительный", "Заградительный"),
+        ("предупредительный", "Предупредительный"),
+        ("повторительный", "Повторительный"),
+        ("локомотивный", "Локомотивный"),
         ("маневровый", "Маневровый"),
         ("горочный", "Горочный"),
-        ("повторительный", "Повторительный"),
-        ("заградительный", "Заградительный"),
-        ("пригласительный", "Пригласительный"),
+        ("въездной", "Въездной (выездной)"),
+        ("технологический", "Технологический"),
     ],
     "выходной",
 )
+
+#: Роли огней (линз) светофора в порядке нумерации огней LayoutSigns:
+#: 0 — красный, 1 — жёлтый, 2 — зелёный, 3 — лунно-белый,
+#: 4 — второй (верхний) жёлтый, 5 — синий.
+LAMP_ROLES = ("red", "yellow", "green", "lunar", "yellow2", "blue")
+
+#: Показание ИСИ -> (горящие роли огней, мигающая роль или None).
+ASPECT_LAMPS = {
+    "green": (("green",), None),
+    "yellow_blink": (("yellow",), "yellow"),
+    "yellow": (("yellow",), None),
+    "two_yellow_blink": (("yellow", "yellow2"), "yellow2"),
+    "two_yellow": (("yellow", "yellow2"), None),
+    "red": (("red",), None),
+    "lunar": (("lunar",), None),
+    "lunar_blink": (("lunar",), "lunar"),
+    "blue": (("blue",), None),
+    "green_blink": (("green",), "green"),
+    "green_yellow": (("green", "yellow"), None),
+    "off": ((), None),
+}
+
+#: Назначения светофоров с маневровой сигнализацией (лунно-белый и синий).
+SHUNT_PURPOSES = ("маневровый", "горочный")
+
+#: Устаревшее назначение «пригласительный» (до приведения к ИСИ):
+#: пригласительный сигнал — показание, а не тип светофора.
+LEGACY_PURPOSES = {"пригласительный": ("входной", "lunar_blink")}
+
+
+def signal_lamp_kinds(el):
+    """Набор линз (ролей огней) светофора по ИСИ.
+
+    Маневровые и горочные светофоры имеют лунно-белую и синюю линзы
+    (п. 14 ИСИ: лунно-белый огонь — разрешается, синий — запрещается).
+    Остальные — красную, жёлтую и зелёную; флаг «Лунно-белый огонь»
+    добавляет лунно-белую линзу, а показания «два жёлтых» и «синий»
+    добавляют соответствующие линзы.
+    """
+    purpose = str(el.get("purpose") or "выходной")
+    if purpose in SHUNT_PURPOSES:
+        lamps = ["lunar", "blue"]
+    else:
+        lamps = ["red", "yellow", "green"]
+        if el.get("lunar"):
+            lamps.append("lunar")
+    aspect = str(el.get("aspect") or "green")
+    roles, _ = ASPECT_LAMPS.get(aspect, ASPECT_LAMPS["green"])
+    for role in roles:
+        if role in lamps:
+            continue
+        if role == "lunar":
+            # Без отдельного лунного огня лунно-белое показание
+            # отображается зелёной линзой (как и раньше)
+            continue
+        lamps.append(role)
+    return lamps
+
+
+def _role_index(lamps, role):
+    if role in lamps:
+        return lamps.index(role)
+    # Лунно-белое показание без отдельной линзы — на зелёной;
+    # «верхний жёлтый» без второй жёлтой линзы — на жёлтой.
+    fallback = {"lunar": "green", "yellow2": "yellow"}.get(role)
+    if fallback and fallback in lamps:
+        return lamps.index(fallback)
+    return None
+
+
+def signal_aspect_lamps(el):
+    """Активные и мигающий огни светофора для его показания.
+
+    Возвращает ``(active, blink)`` — список индексов горящих огней и
+    индекс мигающего огня (или ``None``). Флаг «blink» оставлен для
+    совместимости со старыми схемами и включает мигание первого огня.
+    """
+    lamps = signal_lamp_kinds(el)
+    aspect = str(el.get("aspect") or "green")
+    roles, blink_role = ASPECT_LAMPS.get(aspect, ASPECT_LAMPS["green"])
+    active = []
+    for role in roles:
+        index = _role_index(lamps, role)
+        if index is not None and index not in active:
+            active.append(index)
+    blink = None
+    if blink_role is not None:
+        blink = _role_index(lamps, blink_role)
+    if el.get("blink") and aspect != "off" and active and blink is None:
+        blink = active[0]
+    return active, blink
+
+
+def signal_closed_lamps(el):
+    """Запрещающее (закрытое) показание светофора.
+
+    Для маневровых и горочных светофоров это синий огонь, для остальных —
+    красный; погашенный светофор остаётся погашенным.
+    """
+    aspect = str(el.get("aspect") or "green")
+    if aspect == "off":
+        return []
+    lamps = signal_lamp_kinds(el)
+    role = "blue" if str(el.get("purpose") or "") in SHUNT_PURPOSES else "red"
+    index = _role_index(lamps, role)
+    return [] if index is None else [index]
 
 #: Категории маршрутов
 ROUTE_KINDS = sel([("train", "Поездной"), ("shunting", "Маневровый")], "train")
@@ -149,6 +272,9 @@ ELEMENT_TYPES = [
             prop("swPin", "Пин переключателя (Arduino)", "number", 0,
                  min=0, max=19, step=1,
                  hint="0 — общий переключатель SW_PIN (режим toggle)"),
+            prop("pair", "Спаренная стрелка (группа)", "text", "",
+                 hint="Стрелки с одинаковым непустым значением переключаются "
+                      "одним общим переключателем"),
             prop("strAngle", "Угол \"+\", градусов", "number", 50, min=0, max=180, step=1),
             prop("trnAngle", "Угол \"-\", градусов", "number", 150, min=0, max=180, step=1),
         ],
