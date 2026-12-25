@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 import uuid
 
-from .catalog import (ELEMENT_BY_TYPE, ROUTE_DEFAULTS, ROUTE_FIELDS,
-                      SCHEME_DEFAULTS, SCHEME_FIELDS)
+from .catalog import (ELEMENT_BY_TYPE, LEGACY_PURPOSES, ROUTE_DEFAULTS,
+                      ROUTE_FIELDS, SCHEME_DEFAULTS, SCHEME_FIELDS)
 
 SCHEME_VERSION = 1
 MAX_ELEMENTS = 4000
@@ -98,7 +98,25 @@ def normalize_element(raw, seen_ids):
         "y": round(max(-20000.0, min(20000.0, y)), 3),
     }
     element.update(coerce_props(type_name, raw))
+    if type_name == "signal":
+        _migrate_signal(element, raw)
     return element
+
+
+def _migrate_signal(element, raw):
+    """Переносит старую сигнализацию схем к типам и показаниям ИСИ.
+
+    До приведения к ИСИ «пригласительным» называли назначение светофора;
+    по ИСИ пригласительный сигнал (лунно-белый мигающий огонь, п. 18) —
+    это показание входного, маршрутного или выходного светофора.
+    """
+    legacy = str(raw.get("purpose") or "")
+    if legacy in LEGACY_PURPOSES:
+        purpose, aspect = LEGACY_PURPOSES[legacy]
+        element["purpose"] = purpose
+        raw_aspect = str(raw.get("aspect") or "")
+        if raw_aspect in ("lunar", "off", ""):
+            element["aspect"] = aspect
 
 
 def normalize_route(raw, seen_ids):

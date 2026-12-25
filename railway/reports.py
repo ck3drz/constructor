@@ -7,7 +7,7 @@ import re
 
 from . import geometry as geo
 from . import routes as routes_mod
-from .catalog import ELEMENT_BY_TYPE
+from .catalog import ELEMENT_BY_TYPE, SIGNAL_ASPECTS
 
 KIND_LABELS = {
     "main": "Главный путь",
@@ -17,13 +17,8 @@ KIND_LABELS = {
     "deadend": "Тупик / вытяжной",
 }
 
-ASPECT_LABELS = {
-    "green": "Зелёный",
-    "yellow": "Жёлтый",
-    "red": "Красный",
-    "lunar": "Лунно-белый",
-    "off": "Погашен",
-}
+#: Подписи показаний — из каталога (единый источник, ИСИ РЖД)
+ASPECT_LABELS = {o["value"]: o["label"] for o in SIGNAL_ASPECTS}
 
 RAIL_TYPES = {"track", "switch", "crossing", "bumper"}
 

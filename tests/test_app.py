@@ -22,7 +22,7 @@ os.environ["SCHEME_DB"] = _TMP_DB
 sys.path.insert(0, _BASE)
 
 from railway import (arduino_bundle, arduino_gen, catalog, db, geometry,  # noqa: E402
-                     model, render_svg, reports, simuledu_tz)
+                     model, render_svg, reports, simuledu_tz, simulide_gen)
 from railway import routes as routes_mod  # noqa: E402
 from railway.demo import demo_scheme, mini_test_station  # noqa: E402
 
@@ -909,7 +909,10 @@ class ArduinoGenTest(unittest.TestCase):
         result = arduino_gen.generate(scheme)
         code = result["code"]
         self.assertEqual(len(result["arrows"]), 10)
-        self.assertEqual(result["warnings"], [])
+        self.assertEqual(result["warnings"], [
+            "Не хватило свободных пинов Arduino для переключателей "
+            "светофоров: без переключателей остались светофоры "
+            "Н3, Н5, Ч, Ч2, Ч4, Ч6"])
         self.assertIn('#include "stationLib.h"', code)
         self.assertIn("#include <EEPROM.h>", code)
         self.assertIn("#define ARR_COUNT 10", code)
@@ -1003,19 +1006,21 @@ class ArduinoGenTest(unittest.TestCase):
             "void setupSignals()",
             "void processSignals()",
             "svet1.set_pcf_pin(0, &pcf0, 0);",
-            "svet1.set(2, LOW);",
+            "svet1.set(0, HIGH);",
+            "svet1.set(1, LOW);",
             "svet1.save_as_default();",
             "    setupSignals();",
             "    processSignals();",
         ):
             self.assertIn(needle, code)
         self.assertEqual(code.count(".work();"), 10)
-        # 30 огней (10 светофоров по 3) распределены по 4 модулям PCF8574
+        # 28 огней: 8 светофоров по 3 линзы и 2 маневровых по 2 линзы
+        # (лунно-белая и синяя; ИСИ РЖД), 4 модуля PCF8574
         self.assertEqual(len(result["pcfModules"]), 4)
         lamps = [lamp for s in result["signals"] for lamp in s["lamps"]]
-        self.assertEqual(len(lamps), 30)
+        self.assertEqual(len(lamps), 28)
         self.assertEqual(lamps[-1]["module"], 3)
-        self.assertEqual(lamps[-1]["pin"], 5)
+        self.assertEqual(lamps[-1]["pin"], 3)
 
     def test_layout_signs_direct_and_lunar(self):
         scheme = model.blank_scheme()
@@ -1244,10 +1249,10 @@ class SimulEduTzTest(unittest.TestCase):
         tz = result["tz"]
         counts = tz["counts"]
         self.assertEqual(tz["kind"], "simuledu_primitive_devices_tz")
-        self.assertEqual(counts["devices"], 59)
+        self.assertEqual(counts["devices"], 61)
         self.assertEqual(counts["servos"], 10)
-        self.assertEqual(counts["leds"], 30)
-        self.assertEqual(counts["toggles"], 1)
+        self.assertEqual(counts["leds"], 28)
+        self.assertEqual(counts["toggles"], 5)
         self.assertEqual(counts["pcfModules"], 4)
         self.assertEqual(counts["tracks"], 5)
         self.assertEqual(counts["routes"], 19)
@@ -1268,7 +1273,7 @@ class SimulEduTzTest(unittest.TestCase):
         self.assertEqual([m["address"] for m in prim["pcfModules"]],
                          ["0x20", "0x21", "0x22", "0x23"])
 
-        self.assertEqual(len(prim["leds"]), 30)
+        self.assertEqual(len(prim["leds"]), 28)
         led = prim["leds"][0]
         self.assertEqual(led["type"], "led")
         self.assertEqual(led["controller"], "pcf0")
@@ -1290,7 +1295,7 @@ class SimulEduTzTest(unittest.TestCase):
         text = result["text"]
         self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", text)
         self.assertIn("СЕРВОПРИВОДЫ СТРЕЛОК (10)", text)
-        self.assertIn("СВЕТОДИОДЫ СВЕТОФОРОВ (30)", text)
+        self.assertIn("СВЕТОДИОДЫ СВЕТОФОРОВ (28)", text)
         self.assertIn("ПЕРЕКЛЮЧАТЕЛИ / ВХОДЫ УПРАВЛЕНИЯ", text)
         self.assertIn("МАРШРУТЫ И ДЕЙСТВИЯ НА ПРИМИТИВНЫХ УСТРОЙСТВАХ (19)",
                       text)
@@ -1320,7 +1325,7 @@ class SimulEduTzTest(unittest.TestCase):
         tz = simuledu_tz.build_tz(scheme)
         self.assertEqual(tz["counts"]["tracks"], 1)
         self.assertEqual(tz["counts"]["servos"], 1)
-        self.assertEqual(tz["counts"]["toggles"], 1)
+        self.assertEqual(tz["counts"]["toggles"], 2)
         self.assertEqual(tz["counts"]["leds"], 4)
         self.assertEqual(tz["counts"]["pcfModules"], 0)
         self.assertEqual(tz["counts"]["routes"], 0)
@@ -1372,7 +1377,7 @@ class SimulEduTzApiTest(unittest.TestCase):
         data = response.get_json()
         self.assertIn("tz", data)
         self.assertEqual(data["tz"]["counts"]["servos"], 10)
-        self.assertEqual(data["tz"]["counts"]["leds"], 30)
+        self.assertEqual(data["tz"]["counts"]["leds"], 28)
         self.assertIn("ПРИМИТИВНЫЕ УСТРОЙСТВА", data["text"])
 
         text_response = self.client.post("/api/simuledu-tz",
@@ -1492,6 +1497,180 @@ class ArduinoBundleTest(unittest.TestCase):
         script_response.close()
         self.assertIn("downloadArduinoZip", script)
         self.assertIn("/api/arduino.zip", script)
+
+
+class SimulideGenTest(unittest.TestCase):
+    """Генератор схемы SimulIDE (.sim1) по плану Arduino-скетча."""
+
+    def test_mini_station_sim1_connections(self):
+        result = simulide_gen.generate(mini_test_station())
+        self.assertTrue(result["filename"].endswith(".sim1"))
+        self.assertEqual(result["sim1"], result["code"])
+        root = ET.fromstring(result["sim1"])
+        items = root.findall("item")
+        types = {}
+        for item in items:
+            types[item.get("itemtype")] = types.get(item.get("itemtype"), 0) + 1
+        self.assertEqual(types.get("Subcircuit"), 1)
+        self.assertEqual(types.get("Servo"), 3)
+        self.assertEqual(types.get("Led"), 9)
+        self.assertEqual(types.get("Switch"), 4)
+
+        pairs = {(item.get("startpinid"), item.get("endpinid"))
+                 for item in items if item.get("itemtype") == "Connector"}
+        for expected in (
+                ("Servo-1-in2", "Uno-1-9"),
+                ("Servo-2-in2", "Uno-1-10"),
+                ("Servo-3-in2", "Uno-1-11"),
+                ("Switch-1-pinP0", "Uno-1-5"),
+                ("Switch-2-pinP0", "Uno-1-12"),
+                ("Switch-3-pinP0", "Uno-1-A3"),
+                ("Switch-4-pinP0", "Uno-1-A4"),
+                ("Led-1-rPin", "Uno-1-2"),
+                ("Led-2-rPin", "Uno-1-3"),
+                ("Led-3-rPin", "Uno-1-4"),
+                ("Led-4-rPin", "Uno-1-6"),
+                ("Led-5-rPin", "Uno-1-7"),
+                ("Led-6-rPin", "Uno-1-8"),
+                ("Led-7-rPin", "Uno-1-A0"),
+                ("Led-8-rPin", "Uno-1-A1"),
+                ("Led-9-rPin", "Uno-1-A2"),
+        ):
+            self.assertIn(expected, pairs)
+        joined = " ".join(
+            "%s %s" % (item.get("startpinid"), item.get("endpinid"))
+            for item in items if item.get("itemtype") == "Connector")
+        self.assertIn("Uno-1-5V0", joined)
+        self.assertIn("Uno-1-GND0", joined)
+        for index in range(1, 4):
+            self.assertIn("Servo-%d-in0" % index, joined)
+            self.assertIn("Servo-%d-in1" % index, joined)
+        self.assertIn("Switch-1-switch0pinN", joined)
+        for index in range(1, 10):
+            self.assertIn("Led-%d-lPin" % index, joined)
+
+    def test_per_arrow_switches_and_errors(self):
+        custom = simulide_gen.generate(mini_test_station(),
+                                       sw_mode="per-arrow")
+        root = ET.fromstring(custom["sim1"])
+        switches = [item for item in root.findall("item")
+                    if item.get("itemtype") == "Switch"]
+        self.assertEqual(len(switches), 5)
+        pairs = {(item.get("startpinid"), item.get("endpinid"))
+                 for item in root.findall("item")
+                 if item.get("itemtype") == "Connector"}
+        self.assertIn(("Switch-1-pinP0", "Uno-1-5"), pairs)
+        self.assertIn(("Switch-2-pinP0", "Uno-1-6"), pairs)
+        self.assertIn(("Switch-3-pinP0", "Uno-1-7"), pairs)
+        self.assertIn(("Switch-4-pinP0", "Uno-1-12"), pairs)
+        self.assertIn(("Switch-5-pinP0", "Uno-1-A5"), pairs)
+
+        demo = simulide_gen.generate(demo_scheme())
+        self.assertEqual(demo["signalMode"], "auto")
+        self.assertEqual(len(demo["pcfModules"]), 4)
+        demo_root = ET.fromstring(demo["sim1"])
+        converters = [item for item in demo_root.findall("item")
+                      if item.get("itemtype") == "I2CToParallel"]
+        self.assertEqual(len(converters), 4)
+        self.assertEqual([item.get("Control_Code") for item in converters],
+                         ["32", "33", "34", "35"])
+        demo_pairs = {(item.get("startpinid"), item.get("endpinid"))
+                      for item in demo_root.findall("item")
+                      if item.get("itemtype") == "Connector"}
+        self.assertIn(("Led-1-rPin", "I2CToParallel-1-out0"), demo_pairs)
+        self.assertIn(("Led-28-rPin", "I2CToParallel-4-out3"), demo_pairs)
+        joined_demo = " ".join(
+            "%s %s" % (item.get("startpinid"), item.get("endpinid"))
+            for item in demo_root.findall("item")
+            if item.get("itemtype") == "Connector")
+        self.assertIn("Uno-1-A4", joined_demo)
+        self.assertIn("Uno-1-A5", joined_demo)
+        self.assertIn("I2CToParallel-1-in0", joined_demo)
+        self.assertIn("I2CToParallel-4-in1", joined_demo)
+        for index in range(1, 5):
+            for pin_name in ("in2", "in3", "in4"):
+                self.assertIn("I2CToParallel-%d-%s" % (index, pin_name),
+                              joined_demo)
+
+        forced = simulide_gen.generate(mini_test_station(),
+                                       signal_mode="pcf")
+        self.assertEqual(forced["signalMode"], "pcf")
+        self.assertEqual(len(forced["pcfModules"]), 2)
+        self.assertEqual(forced["sim1"].count('itemtype="I2CToParallel"'), 2)
+
+        with self.assertRaises(simulide_gen.SimulideGenError):
+            simulide_gen.build_sim1(demo_scheme(), signal_mode="arduino")
+        with self.assertRaises(simulide_gen.SimulideGenError):
+            simulide_gen.build_sim1(model.blank_scheme())
+
+
+class SimulideApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as app_module
+        app_module.app.config.update(TESTING=True)
+        cls.client = app_module.app.test_client()
+
+    def test_sim1_endpoints_and_ui(self):
+        scheme = mini_test_station()
+        posted = self.client.post("/api/simulide.sim1",
+                                  json={"scheme": scheme})
+        self.assertEqual(posted.status_code, 200)
+        self.assertIn("text/plain", posted.headers["Content-Type"])
+        ET.fromstring(posted.data.decode("utf-8"))
+
+        posted_json = self.client.post("/api/simulide",
+                                       json={"scheme": scheme})
+        self.assertEqual(posted_json.status_code, 200)
+        data = posted_json.get_json()
+        self.assertIn("sim1", data)
+        self.assertEqual(data["filename"],
+                         "Мини-станция для теста (3 пути, 3 стрелки, "
+                         "3 светофора).sim1")
+        self.assertEqual(len(data["toggles"]), 4)
+        ET.fromstring(data["sim1"])
+
+        demo_posted = self.client.post("/api/simulide.sim1",
+                                       json={"scheme": demo_scheme()})
+        self.assertEqual(demo_posted.status_code, 200)
+        demo_sim = demo_posted.data.decode("utf-8")
+        ET.fromstring(demo_sim)
+        self.assertEqual(demo_sim.count('itemtype="I2CToParallel"'), 4)
+
+        forced = self.client.post("/api/simulide.sim1",
+                                  json={"scheme": scheme,
+                                        "signal_mode": "pcf"})
+        self.assertEqual(forced.status_code, 200)
+        self.assertEqual(
+            forced.data.decode("utf-8").count('itemtype="I2CToParallel"'), 2)
+
+        failed = self.client.post(
+            "/api/simulide.sim1",
+            json={"scheme": demo_scheme(), "signal_mode": "arduino"})
+        self.assertEqual(failed.status_code, 422)
+        self.assertIn("error", failed.get_json())
+
+        created = self.client.post("/api/schemes/test")
+        self.assertEqual(created.status_code, 201)
+        scheme_id = created.get_json()["id"]
+        try:
+            response = self.client.get(
+                f"/api/schemes/{scheme_id}/simulide.sim1?download=1")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("attachment",
+                          response.headers["Content-Disposition"])
+            self.assertIn(".sim1", response.headers["Content-Disposition"])
+            ET.fromstring(response.data.decode("utf-8"))
+
+            body = self.client.get(f"/editor/{scheme_id}").data.decode("utf-8")
+            self.assertIn('data-act="export-simulide"', body)
+            script_response = self.client.get("/static/js/editor.js")
+            script = script_response.data.decode("utf-8")
+            script_response.close()
+            self.assertIn("downloadSimulide", script)
+            self.assertIn("/api/simulide.sim1", script)
+        finally:
+            self.client.delete(f"/api/schemes/{scheme_id}")
 
 
 if __name__ == "__main__":

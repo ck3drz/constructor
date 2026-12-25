@@ -9,7 +9,8 @@ from __future__ import annotations
 from xml.sax.saxutils import escape
 
 from . import geometry as geo
-from .catalog import GRID, ELEMENT_BY_TYPE
+from .catalog import (GRID, ELEMENT_BY_TYPE, signal_aspect_lamps,
+                      signal_lamp_kinds)
 from .geometry import signal_metrics
 
 RAIL = "#1f2933"
@@ -30,13 +31,15 @@ TRACK_STYLE = {
     "deadend": (2.2, "3 3", RAIL),
 }
 
+#: Цвета линз: (горит, не горит). Роли — как в каталоге (ИСИ РЖД)
 LENS_COLORS = {
     "red": ("#e02b2b", "#f6b0b0"),
     "yellow": ("#f0a92a", "#f8dda6"),
+    "yellow2": ("#f0a92a", "#f8dda6"),
     "green": ("#1f9d55", "#a8dcbd"),
     "lunar": ("#8fc6f0", "#cfe6fa"),
+    "blue": ("#2f6fe0", "#b9cdf5"),
 }
-LENS_ORDER = ["red", "yellow", "green"]
 
 
 def _f(value):
@@ -206,7 +209,8 @@ def _draw_signal(el, fr, out):
     x, y = float(el["x"]), float(el["y"])
     side = -1.0 if el.get("side", "up") == "up" else 1.0
     dwarf = el.get("kind", "mast") == "dwarf"
-    aspect = el.get("aspect", "green")
+    lamps = signal_lamp_kinds(el)          # роли линз по ИСИ РЖД
+    active, blink = signal_aspect_lamps(el)  # горящие и мигающий огни
     m = signal_metrics(el)
     head_w, head_h, lens, mast_h = m["head_w"], m["head_h"], m["lens"], m["mast_h"]
     lens *= fr.k
@@ -221,23 +225,26 @@ def _draw_signal(el, fr, out):
     out.append(_rect(fr.px(x - head_w / 2), fr.py(top), head_w * fr.k, head_h * fr.k,
                      "#22303d", "#0d151c", 1.0, rx=2))
 
-    lit_index = {"red": 0, "yellow": 1, "green": 2, "lunar": 2}.get(aspect)
-    for i, name in enumerate(LENS_ORDER):
-        cy = top + head_h * (i + 0.5) / 3
-        if aspect == "lunar" and i == 2:
-            bright, dim = LENS_COLORS["lunar"]
-        else:
-            bright, dim = LENS_COLORS[name]
-        is_lit = lit_index == i and aspect != "off"
+    count = max(len(lamps), 1)
+    for i, role in enumerate(lamps):
+        cy = top + head_h * (i + 0.5) / count
+        bright, dim = LENS_COLORS.get(role, LENS_COLORS["green"])
+        is_lit = i in active
         if is_lit:
             out.append(f'<circle cx="{_f(fr.px(x))}" cy="{_f(fr.py(cy))}" '
                        f'r="{_f(lens * 2.4)}" fill="{bright}" opacity="0.2"/>')
-        out.append(_circle(fr.px(x), fr.py(cy), lens,
-                           bright if is_lit else dim, "#0d151c", 0.7))
-
-    if el.get("lunar") and aspect != "lunar":
-        cy = top + head_h * 1.1
-        out.append(_circle(fr.px(x), fr.py(cy), lens, "#cfe6fa", "#0d151c", 0.7))
+        if is_lit and i == blink:
+            # Мигающий огонь (жёлтый мигающий, верхний мигающий жёлтый,
+            # зелёный мигающий, пригласительный лунно-белый мигающий)
+            out.append(
+                f'<circle cx="{_f(fr.px(x))}" cy="{_f(fr.py(cy))}" '
+                f'r="{_f(lens)}" fill="{bright}" stroke="#0d151c" '
+                f'stroke-width="0.7"><animate attributeName="opacity" '
+                f'values="1;0.15;1" dur="1s" repeatCount="indefinite"/>'
+                f'</circle>')
+        else:
+            out.append(_circle(fr.px(x), fr.py(cy), lens,
+                               bright if is_lit else dim, "#0d151c", 0.7))
 
     # Козырёк — показывает, в какую сторону обращён светофор
     face = -1.0 if el.get("face", "left") == "left" else 1.0

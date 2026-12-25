@@ -2433,6 +2433,31 @@
     downloadArduinoCode();
   }
 
+  async function downloadSimulide() {
+    try {
+      const response = await fetch('/api/simulide.sim1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scheme: state.scheme,
+          sw_mode: arduinoState.swMode,
+          signal_mode: arduinoState.signalMode || 'auto',
+        }),
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        throw new Error((data && data.error) || ('Ошибка ' + response.status));
+      }
+      const blob = await response.blob();
+      download(blob, fileStem() + '.sim1');
+      toast('Схема SimulIDE сохранена (.sim1)');
+    } catch (error) {
+      toast('Ошибка генерации .sim1: ' + error.message, { type: 'error' });
+    }
+  }
+
   // -------------------------------------------------------- ТЗ для SimulEDU
 
   const simuleduState = {
@@ -2669,6 +2694,9 @@
         break;
       case 'export-arduino-zip':
         downloadArduinoZip();
+        break;
+      case 'export-simulide':
+        downloadSimulide();
         break;
       case 'view-arduino':
         openArduinoDialog();

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{json, Value};
 
+use crate::catalog::{self, SHUNT_PURPOSES};
 use crate::model::normalize_scheme;
 
 /// Максимальный номер пина платы (Arduino Nano/Uno: D2..D13 + A0..A5)
@@ -42,11 +43,12 @@ pub const ST_MSG: &str = "DEBUG";
 /// Библиотека LayoutSigns (Svetofor) хранит не более 6 огней на светофор
 pub const MAX_SIGNAL_LAMPS: usize = 6;
 
-/// Фиксированный порядок огней светофора
-pub const LAMP_RED: i64 = 0;
-pub const LAMP_YELLOW: i64 = 1;
-pub const LAMP_GREEN: i64 = 2;
-pub const LAMP_LUNAR: i64 = 3;
+/// Роли огней (линз) светофора по ИСИ РЖД — порядок соответствует
+/// нумерации огней LayoutSigns: 0 — красный, 1 — жёлтый, 2 — зелёный,
+/// 3 — лунно-белый, 4 — второй (верхний) жёлтый, 5 — синий.
+/// Состав линз конкретного светофора и индексы огней для показания
+/// вычисляют функции каталога signal_lamp_kinds / signal_aspect_lamps.
+pub const LAMP_ROLES: [&str; 6] = ["red", "yellow", "green", "lunar", "yellow2", "blue"];
 
 /// Пул цифровых пинов для огней светофоров
 pub const DEFAULT_SIGNAL_PINS: [i32; 17] =
@@ -209,23 +211,8 @@ pub fn collect_switches(scheme: &Value) -> Vec<Value> {
     switches
 }
 
-fn aspect_lamps(aspect: &str) -> Vec<i64> {
-    match aspect {
-        "red" => vec![LAMP_RED],
-        "yellow" => vec![LAMP_YELLOW],
-        "green" => vec![LAMP_GREEN],
-        "lunar" => vec![LAMP_LUNAR],
-        "off" => vec![],
-        _ => vec![LAMP_GREEN],
-    }
-}
-
 fn signal_lamp_count(signal: &Value) -> i64 {
-    if py_truthy(signal.get("lunar")) {
-        4
-    } else {
-        3
-    }
+    catalog::signal_lamp_kinds(signal).len() as i64
 }
 
 /// План светофоров для LayoutSigns (Svetofor): пины огней и аспект.
@@ -263,19 +250,26 @@ pub fn plan_signals(
         } else {
             "green".to_string()
         };
-        let active: Vec<i64> = if aspect == "lunar" && lamp_count <= LAMP_LUNAR {
-            // Как в render_svg.py: без отдельного лунного огня лунно-белое
-            // показание загорает на третьем (зелёном) огне
-            vec![LAMP_GREEN]
-        } else {
-            aspect_lamps(&aspect)
+        let (active, blink_lamp) = catalog::signal_aspect_lamps(signal);
+        let active: Vec<i64> = active.into_iter().map(|i| i as i64).collect();
+        let blink_lamp: Option<i64> = blink_lamp.map(|i| i as i64);
+        // Закрытое состояние по ИСИ: погашенный остаётся погашенным,
+        // маневровые/горочные показывают синий огонь, остальные — красный.
+        let purpose = match signal.get("purpose") {
+            Some(v) if py_truthy(Some(v)) => py_str(v),
+            _ => String::new(),
         };
-        let blink = py_truthy(signal.get("blink"));
-        let blink_lamp: Option<i64> = if blink && aspect != "off" && !active.is_empty() {
-            Some(active[0])
+        let closed_aspect = if aspect == "off" {
+            "off"
+        } else if SHUNT_PURPOSES.contains(&purpose.as_str()) {
+            "blue"
         } else {
-            None
+            "red"
         };
+        let closed_lamps: Vec<i64> = catalog::signal_closed_lamps(signal)
+            .into_iter()
+            .map(|i| i as i64)
+            .collect();
         specs.push(json!({
             "index": index,
             "id": field_py_str(signal, "id", ""),
@@ -284,6 +278,8 @@ pub fn plan_signals(
             "lampCount": lamp_count,
             "activeLamps": active,
             "blinkLamp": blink_lamp,
+            "closedAspect": closed_aspect,
+            "closedLamps": closed_lamps,
         }));
     }
 
@@ -395,48 +391,46 @@ const SIGNAL_INPUT: &str = "INPUT";
 const SIGNAL_OUTPUT: &str = "OUTPUT";
 const SIGNAL_I2C: &str = "I2C";
 
-/// Перечень переключателей/входов управления стрелками плана.
-fn plan_toggles(plan: &Value) -> Vec<Value> {
-    let arrows = arr(plan, "arrows");
-    let mut toggles = Vec::new();
-    if arrows.is_empty() {
-        return toggles;
-    }
-    if sv(plan, "swMode") == "toggle" {
-        let pin = match plan.get("swPin") {
-            Some(v) if !v.is_null() => v.clone(),
-            _ => return toggles,
-        };
-        let controls: Vec<Value> = arrows
-            .iter()
-            .map(|arrow| Value::String(format!("servo_{}", iv(arrow, "index") + 1)))
-            .collect();
-        toggles.push(json!({
-            "id": "toggle_1",
-            "type": "toggle",
-            "name": "Общий переключатель стрелок",
-            "controller": "arduino_1",
-            "pin": pin,
-            "mode": "INPUT_PULLUP",
-            "levels": {"HIGH": "plus", "LOW": "minus"},
-            "controls": controls,
-        }));
-    } else {
-        for arrow in arrows {
-            let index = iv(arrow, "index");
-            toggles.push(json!({
-                "id": format!("toggle_{}", index + 1),
-                "type": "toggle",
-                "name": format!("Переключатель стрелки №{}", field_py_str(arrow, "number", "")),
-                "controller": "arduino_1",
-                "pin": arrow.get("swPin").cloned().unwrap_or(Value::Null),
-                "mode": "INPUT_PULLUP",
-                "levels": {"HIGH": "plus", "LOW": "minus"},
-                "controls": [format!("servo_{}", index + 1)],
-            }));
+/// Свободный пин для управляющего входа (INPUT_PULLUP).
+///
+/// Сначала перебирается пул переключателей, затем все допустимые пины
+/// Arduino. Возвращает `None`, если свободных пинов нет — вызывающий
+/// код добавляет предупреждение вместо ошибки.
+fn pick_control_pin(used: &HashSet<i32>, allow_i2c: bool) -> Option<i32> {
+    let mut candidates: Vec<i32> = DEFAULT_SWITCH_PINS.to_vec();
+    for candidate in 2..=MAX_PIN {
+        if !DEFAULT_SWITCH_PINS.contains(&candidate) {
+            candidates.push(candidate);
         }
     }
-    toggles
+    for candidate in candidates {
+        if RESERVED_PINS.contains(&candidate) || used.contains(&candidate) {
+            continue;
+        }
+        if !allow_i2c && I2C_PINS.contains(&candidate) {
+            continue;
+        }
+        return Some(candidate);
+    }
+    None
+}
+
+/// Переключатели/входы управления из готового плана.
+///
+/// Оставлено для совместимости: полный перечень стрелочных и сигнальных
+/// переключателей формируется в [`plan_station`].
+#[allow(dead_code)]
+fn plan_toggles(plan: &Value) -> Vec<Value> {
+    plan.get("toggles")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Python-подобное `repr()` для строки (для сообщений об ошибках).
+fn py_repr_str(text: &str) -> String {
+    let escaped = text.replace('\\', "\\\\").replace('\'', "\\'");
+    format!("'{}'", escaped)
 }
 
 /// Проверяет все пины плана на конфликты устройств.
@@ -553,6 +547,10 @@ pub fn plan_station(
         .iter()
         .map(|sw| field_py_str(sw, "number", "").trim().to_string())
         .collect();
+    let pairs: Vec<String> = switches
+        .iter()
+        .map(|sw| field_stripped(sw, "pair", ""))
+        .collect();
     let empty = numbers.iter().filter(|n| n.is_empty()).count();
     if empty > 0 {
         warnings.push(format!(
@@ -581,7 +579,6 @@ pub fn plan_station(
     // Явные пины: проверяем и резервируем до автоматического распределения
     let mut used: HashSet<i32> = HashSet::new();
     let mut explicit_servo: HashMap<usize, i32> = HashMap::new();
-    let mut explicit_sw: HashMap<usize, i32> = HashMap::new();
     for (index, sw) in switches.iter().enumerate() {
         let servo_raw = pin_number(sw.get("servoPin"));
         if servo_raw != 0 {
@@ -595,8 +592,102 @@ pub fn plan_station(
             used.insert(servo_raw);
             explicit_servo.insert(index, servo_raw);
         }
+    }
 
-        if sw_mode == "toggle" {
+    // Группы стрелок для режима per-arrow: pair объединяет стрелки под один
+    // переключатель, но сервоприводы и их пины остаются отдельными.
+    struct ArrowGroup {
+        pair: String,
+        indices: Vec<usize>,
+        #[allow(dead_code)]
+        explicit: Option<i32>,
+        pin: Option<i32>,
+    }
+    let mut groups: Vec<ArrowGroup> = Vec::new();
+    let mut arrow_group: HashMap<usize, usize> = HashMap::new();
+    if sw_mode == "per-arrow" {
+        let mut pair_map: HashMap<String, usize> = HashMap::new();
+        for (index, pair) in pairs.iter().enumerate() {
+            if !pair.is_empty() && pair_map.contains_key(pair) {
+                let gi = pair_map[pair];
+                groups[gi].indices.push(index);
+                arrow_group.insert(index, gi);
+                continue;
+            }
+            if !pair.is_empty() {
+                pair_map.insert(pair.clone(), groups.len());
+            }
+            let gi = groups.len();
+            groups.push(ArrowGroup {
+                pair: pair.clone(),
+                indices: vec![index],
+                explicit: None,
+                pin: None,
+            });
+            arrow_group.insert(index, gi);
+        }
+
+        for gi in 0..groups.len() {
+            let indices = groups[gi].indices.clone();
+            let mut explicit_pins: Vec<i32> = Vec::new();
+            for &index in &indices {
+                let raw = pin_number(switches[index].get("swPin"));
+                if raw != 0 {
+                    explicit_pins.push(raw);
+                }
+            }
+            if explicit_pins.is_empty() {
+                continue;
+            }
+            let mut unique: Vec<i32> = explicit_pins.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            let nums: Vec<String> = indices
+                .iter()
+                .map(|&i| {
+                    if numbers[i].is_empty() {
+                        (i + 1).to_string()
+                    } else {
+                        numbers[i].clone()
+                    }
+                })
+                .collect();
+            if unique.len() > 1 {
+                let nums_joined = nums
+                    .iter()
+                    .map(|n| format!("№{}", n))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let unique_joined = unique
+                    .iter()
+                    .map(|p| p.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let pair = groups[gi].pair.clone();
+                if !pair.is_empty() && indices.len() > 1 {
+                    return Err(format!(
+                        "Стрелки {} объединены в пару {}, но им заданы разные swPin: {}",
+                        nums_joined,
+                        py_repr_str(&pair),
+                        unique_joined
+                    ));
+                }
+                return Err(format!(
+                    "Стрелки {}: заданы разные swPin: {}",
+                    nums_joined, unique_joined
+                ));
+            }
+            let pin = unique[0];
+            validate_pin(pin, &format!("переключатель стрелки {}", nums[0]))?;
+            if used.contains(&pin) {
+                return Err(format!("Пин {} занят несколькими устройствами", pin));
+            }
+            used.insert(pin);
+            groups[gi].explicit = Some(pin);
+            groups[gi].pin = Some(pin);
+        }
+    } else {
+        for (index, sw) in switches.iter().enumerate() {
             if pin_number(sw.get("swPin")) != 0 {
                 let printed = match sw.get("swPin") {
                     Some(v) => py_str(v),
@@ -608,20 +699,6 @@ pub fn plan_station(
                     printed
                 ));
             }
-            continue;
-        }
-
-        let sw_raw = pin_number(sw.get("swPin"));
-        if sw_raw != 0 {
-            validate_pin(
-                sw_raw,
-                &format!("переключатель стрелки {}", disp_number(&numbers, index)),
-            )?;
-            if used.contains(&sw_raw) {
-                return Err(format!("Пин {} занят несколькими устройствами", sw_raw));
-            }
-            used.insert(sw_raw);
-            explicit_sw.insert(index, sw_raw);
         }
     }
 
@@ -638,6 +715,11 @@ pub fn plan_station(
         used.insert(pin);
         common_sw_pin = Some(pin);
     }
+
+    let has_signals = !collect_signals(&scheme).is_empty() && signal_mode != "off";
+    // В режимах auto/pcf пины A4/A5 (18,19) могут понадобиться для I2C:
+    // не занимаем их автоматическим переключателем стрелок.
+    let avoid_i2c = has_signals && matches!(signal_mode, "auto" | "pcf");
 
     let mut arrows: Vec<Value> = Vec::new();
     for (index, sw) in switches.iter().enumerate() {
@@ -660,28 +742,22 @@ pub fn plan_station(
 
         let mut arrow_sw_pin: Option<i32> = None;
         if sw_mode == "per-arrow" {
-            arrow_sw_pin = explicit_sw.get(&index).copied();
-            if arrow_sw_pin.is_none() {
-                for candidate in DEFAULT_SWITCH_PINS {
-                    if !used.contains(&candidate) {
-                        arrow_sw_pin = Some(candidate);
-                        used.insert(candidate);
-                        break;
-                    }
+            let gi = arrow_group[&index];
+            if groups[gi].pin.is_none() {
+                let picked = pick_control_pin(&used, !avoid_i2c);
+                if let Some(pin) = picked {
+                    used.insert(pin);
+                    groups[gi].pin = Some(pin);
                 }
             }
-            if arrow_sw_pin.is_none() {
-                return Err(
-                    "Не хватило свободных пинов для переключателей стрелок; используйте режим toggle или задайте пины явно"
-                        .to_string(),
-                );
-            }
+            arrow_sw_pin = groups[gi].pin;
         }
 
         arrows.push(json!({
             "index": index,
             "id": sw.get("id").cloned().unwrap_or_else(|| Value::String(String::new())),
             "number": disp_number(&numbers, index),
+            "pair": pairs[index],
             "servoPin": servo_pin,
             "swPin": arrow_sw_pin,
             "strAngle": clamp_angle(sw.get("strAngle"), DEFAULT_STR_POS),
@@ -692,26 +768,193 @@ pub fn plan_station(
         }));
     }
 
+    if sw_mode == "per-arrow" {
+        let mut missing_arrow_numbers: Vec<String> = Vec::new();
+        for group in &groups {
+            if group.pin.is_none() {
+                for &index in &group.indices {
+                    let n = if numbers[index].is_empty() {
+                        (index + 1).to_string()
+                    } else {
+                        numbers[index].clone()
+                    };
+                    missing_arrow_numbers.push(format!("№{}", n));
+                }
+            }
+        }
+        if !missing_arrow_numbers.is_empty() {
+            warnings.push(format!(
+                "Не хватило свободных пинов Arduino для переключателей стрелок: без переключателей остались стрелки {}; используйте режим toggle или задайте пины явно",
+                missing_arrow_numbers.join(", ")
+            ));
+        }
+    }
+
     let signal_plan = plan_signals(&scheme, &used, signal_mode)?;
+    let mut signals: Vec<Value> = signal_plan
+        .get("signals")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let pcf_modules: Vec<Value> = signal_plan
+        .get("pcfModules")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let signal_warnings = signal_plan
         .get("warnings")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
     warnings.extend(signal_warnings.iter().filter_map(|w| w.as_str()).map(str::to_string));
-    let mut plan = json!({
+
+    // Управляющие переключатели светофоров: свободные пины после огней и I2C.
+    let mut used_after: HashSet<i32> = used.clone();
+    for signal in &signals {
+        for lamp in arr(signal, "lamps") {
+            if sv(lamp, "mode") == "arduino" {
+                used_after.insert(iv(lamp, "pin") as i32);
+            }
+        }
+    }
+    if !pcf_modules.is_empty() {
+        used_after.insert(18);
+        used_after.insert(19);
+    }
+    let mut missing_signal_labels: Vec<String> = Vec::new();
+    let mut signal_toggles: Vec<Value> = Vec::new();
+    for signal in signals.iter_mut() {
+        let label = field_py_str(signal, "label", "");
+        let pin = pick_control_pin(&used_after, pcf_modules.is_empty());
+        let Some(pin) = pin else {
+            if let Some(obj) = signal.as_object_mut() {
+                obj.insert("swPin".into(), Value::Null);
+            }
+            missing_signal_labels.push(label);
+            continue;
+        };
+        used_after.insert(pin);
+        if let Some(obj) = signal.as_object_mut() {
+            obj.insert("swPin".into(), json!(pin));
+        }
+        let n = iv(signal, "index") + 1;
+        let closed_aspect = match signal.get("closedAspect") {
+            Some(v) if py_truthy(Some(v)) => v.clone(),
+            _ => Value::String("red".to_string()),
+        };
+        signal_toggles.push(json!({
+            "id": format!("toggle_signal_{}", n),
+            "type": "toggle",
+            "kind": "signal",
+            "name": format!("Переключатель светофора {}", label),
+            "label": format!("Светофор {}", label),
+            "controller": "arduino_1",
+            "pin": pin,
+            "mode": "INPUT_PULLUP",
+            "levels": {"HIGH": "closed", "LOW": "open"},
+            "controls": [format!("signal_{}", n)],
+            "signalId": signal.get("id").cloned().unwrap_or_else(|| Value::String(String::new())),
+            "aspect": signal.get("aspect").cloned().unwrap_or_else(|| Value::String("green".to_string())),
+            "closedAspect": closed_aspect,
+        }));
+    }
+    if !missing_signal_labels.is_empty() {
+        warnings.push(format!(
+            "Не хватило свободных пинов Arduino для переключателей светофоров: без переключателей остались светофоры {}",
+            missing_signal_labels.join(", ")
+        ));
+    }
+
+    let mut toggles: Vec<Value> = Vec::new();
+    if sw_mode == "toggle" {
+        if !arrows.is_empty() && common_sw_pin.is_some() {
+            let controls: Vec<Value> = arrows
+                .iter()
+                .map(|arrow| Value::String(format!("servo_{}", iv(arrow, "index") + 1)))
+                .collect();
+            toggles.push(json!({
+                "id": "toggle_1",
+                "type": "toggle",
+                "kind": "arrow",
+                "name": "Общий переключатель стрелок",
+                "label": "SW_PIN",
+                "controller": "arduino_1",
+                "pin": common_sw_pin,
+                "mode": "INPUT_PULLUP",
+                "levels": {"HIGH": "plus", "LOW": "minus"},
+                "controls": controls,
+                "pair": "",
+            }));
+        }
+    } else {
+        for group in &groups {
+            let Some(pin) = group.pin else {
+                continue;
+            };
+            let indices = &group.indices;
+            let nums: Vec<String> = indices
+                .iter()
+                .map(|&i| {
+                    if numbers[i].is_empty() {
+                        (i + 1).to_string()
+                    } else {
+                        numbers[i].clone()
+                    }
+                })
+                .collect();
+            let controls: Vec<Value> = indices
+                .iter()
+                .map(|&i| Value::String(format!("servo_{}", i + 1)))
+                .collect();
+            let first = indices[0];
+            let (tid, name, label, kind) =
+                if !group.pair.is_empty() && indices.len() > 1 {
+                    let joined = nums
+                        .iter()
+                        .map(|n| format!("№{}", n))
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    (
+                        format!("toggle_pair_{}", first + 1),
+                        format!("Переключатель спаренных стрелок {}", joined),
+                        format!("Стрелка {}", nums.join("/")),
+                        "arrow_pair",
+                    )
+                } else {
+                    (
+                        format!("toggle_{}", first + 1),
+                        format!("Переключатель стрелки №{}", nums[0]),
+                        format!("Стрелка {}", nums[0]),
+                        "arrow",
+                    )
+                };
+            toggles.push(json!({
+                "id": tid,
+                "type": "toggle",
+                "kind": kind,
+                "name": name,
+                "label": label,
+                "controller": "arduino_1",
+                "pin": pin,
+                "mode": "INPUT_PULLUP",
+                "levels": {"HIGH": "plus", "LOW": "minus"},
+                "controls": controls,
+                "pair": group.pair,
+            }));
+        }
+    }
+    toggles.extend(signal_toggles);
+
+    let plan = json!({
         "swMode": sw_mode,
         "swPin": common_sw_pin,
         "signalMode": signal_mode,
-        "signals": signal_plan.get("signals").cloned().unwrap_or(Value::Null),
-        "pcfModules": signal_plan.get("pcfModules").cloned().unwrap_or(Value::Null),
+        "signals": signals,
+        "pcfModules": pcf_modules,
         "arrows": arrows,
+        "toggles": toggles,
         "warnings": warnings,
     });
-    let toggles = plan_toggles(&plan);
-    if let Some(obj) = plan.as_object_mut() {
-        obj.insert("toggles".to_string(), Value::Array(toggles));
-    }
     validate_plan_pins(&plan)?;
     Ok(plan)
 }
@@ -746,13 +989,32 @@ fn pin_lines(plan: &Value) -> Vec<String> {
     }
     lines.push(String::new());
     if sv(plan, "swMode") == "toggle" {
-        lines.push(format!("#define SW_PIN {}", iv(plan, "swPin")));
+        if let Some(pin) = plan.get("swPin").filter(|v| !v.is_null()) {
+            lines.push(format!("#define SW_PIN {}", py_str(pin)));
+        }
     } else {
         for arrow in arrows {
+            if arrow.get("swPin").filter(|v| !v.is_null()).is_some() {
+                lines.push(format!(
+                    "#define SW_PIN_{} {}",
+                    iv(arrow, "index") + 1,
+                    iv(arrow, "swPin")
+                ));
+            }
+        }
+    }
+    let signal_pins: Vec<&Value> = arr(plan, "signals")
+        .iter()
+        .filter(|signal| signal.get("swPin").filter(|v| !v.is_null()).is_some())
+        .collect();
+    if !signal_pins.is_empty() {
+        lines.push(String::new());
+        lines.push("// Переключатели светофоров: LOW — открыт, HIGH — закрыт".to_string());
+        for signal in signal_pins {
             lines.push(format!(
-                "#define SW_PIN_{} {}",
-                iv(arrow, "index") + 1,
-                iv(arrow, "swPin")
+                "#define SV{}_SW_PIN {}",
+                iv(signal, "index") + 1,
+                iv(signal, "swPin")
             ));
         }
     }
@@ -778,12 +1040,30 @@ fn arrow_objects(plan: &Value) -> Vec<String> {
 fn setup_pins(plan: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     if sv(plan, "swMode") == "toggle" {
-        lines.push("    pinMode(SW_PIN, INPUT_PULLUP);".to_string());
+        if plan.get("swPin").filter(|v| !v.is_null()).is_some() {
+            lines.push("    pinMode(SW_PIN, INPUT_PULLUP);".to_string());
+        }
     } else {
+        let mut seen: HashSet<i32> = HashSet::new();
         for arrow in arr(plan, "arrows") {
+            let pin = arrow.get("swPin").filter(|v| !v.is_null());
+            let Some(pin) = pin else { continue };
+            let pin_num = pin.as_i64().unwrap_or(0) as i32;
+            if seen.contains(&pin_num) {
+                continue;
+            }
+            seen.insert(pin_num);
             lines.push(format!(
                 "    pinMode(SW_PIN_{}, INPUT_PULLUP);",
                 iv(arrow, "index") + 1
+            ));
+        }
+    }
+    for signal in arr(plan, "signals") {
+        if signal.get("swPin").filter(|v| !v.is_null()).is_some() {
+            lines.push(format!(
+                "    pinMode(SV{}_SW_PIN, INPUT_PULLUP);",
+                iv(signal, "index") + 1
             ));
         }
     }
@@ -794,6 +1074,9 @@ fn process_arrows(plan: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     let arrows = arr(plan, "arrows");
     if sv(plan, "swMode") == "toggle" {
+        if arrows.is_empty() || plan.get("swPin").filter(|v| !v.is_null()).is_none() {
+            return lines;
+        }
         lines.push("    // HIGH переключателя — положение \"+\", LOW — \"-\"".to_string());
         lines.push("    bool plus = (digitalRead(SW_PIN) == HIGH);".to_string());
         lines.push("    if (plus) {".to_string());
@@ -818,6 +1101,9 @@ fn process_arrows(plan: &Value) -> Vec<String> {
                 .to_string(),
         );
         for arrow in arrows {
+            if arrow.get("swPin").filter(|v| !v.is_null()).is_none() {
+                continue;
+            }
             let n = iv(arrow, "index") + 1;
             lines.push(format!("    if (digitalRead(SW_PIN_{}) == HIGH) {{", n));
             lines.push(format!("        ws{}.switchStraight();", n));
@@ -868,12 +1154,10 @@ fn signal_objects(signals: &[Value]) -> Vec<String> {
     lines
 }
 
-fn signal_aspect_lines(signal: &Value, indent: &str) -> Vec<String> {
+/// Выставляет огни светофора по списку активных огней.
+fn signal_lamps_lines(signal: &Value, lamps: &[Value], indent: &str) -> Vec<String> {
     let name = format!("svet{}", iv(signal, "index") + 1);
-    let active: HashSet<i64> = arr(signal, "activeLamps")
-        .iter()
-        .filter_map(Value::as_i64)
-        .collect();
+    let active: HashSet<i64> = lamps.iter().filter_map(Value::as_i64).collect();
     let mut lines = Vec::new();
     for lamp in arr(signal, "lamps") {
         let lamp_index = iv(lamp, "lamp");
@@ -888,6 +1172,11 @@ fn signal_aspect_lines(signal: &Value, indent: &str) -> Vec<String> {
         ));
     }
     lines
+}
+
+fn signal_aspect_lines(signal: &Value, indent: &str) -> Vec<String> {
+    let active = arr(signal, "activeLamps");
+    signal_lamps_lines(signal, active, indent)
 }
 
 fn setup_signals(signals: &[Value], pcf_modules: &[Value]) -> Vec<String> {
@@ -928,9 +1217,14 @@ fn setup_signals(signals: &[Value], pcf_modules: &[Value]) -> Vec<String> {
                 ));
             }
         }
-        lines.extend(signal_aspect_lines(signal, "    "));
-        if let Some(blink) = signal.get("blinkLamp").filter(|v| !v.is_null()) {
-            lines.push(format!("    {}.blink_on({});", name, py_str(blink)));
+        if signal.get("swPin").filter(|v| !v.is_null()).is_some() {
+            // Управляемый светофор стартует закрытым (переключатель отпущен)
+            lines.extend(signal_lamps_lines(signal, arr(signal, "closedLamps"), "    "));
+        } else {
+            lines.extend(signal_aspect_lines(signal, "    "));
+            if let Some(blink) = signal.get("blinkLamp").filter(|v| !v.is_null()) {
+                lines.push(format!("    {}.blink_on({});", name, py_str(blink)));
+            }
         }
         lines.push(format!("    {}.save_as_default();", name));
         lines.push(String::new());
@@ -941,7 +1235,34 @@ fn setup_signals(signals: &[Value], pcf_modules: &[Value]) -> Vec<String> {
 fn signal_loop_lines(signals: &[Value]) -> Vec<String> {
     let mut lines = Vec::new();
     for signal in signals {
-        lines.push(format!("    svet{}.work();", iv(signal, "index") + 1));
+        let n = iv(signal, "index") + 1;
+        if signal.get("swPin").filter(|v| !v.is_null()).is_some() {
+            lines.push(format!(
+                "    // Светофор {}: LOW — открыт, HIGH — закрыт",
+                sv(signal, "label")
+            ));
+            lines.push(format!("    if (digitalRead(SV{}_SW_PIN) == LOW) {{", n));
+            lines.extend(signal_aspect_lines(signal, "        "));
+            if let Some(blink) = signal.get("blinkLamp").filter(|v| !v.is_null()) {
+                lines.push(format!(
+                    "        svet{}.blink_on({});",
+                    n,
+                    py_str(blink)
+                ));
+            } else {
+                lines.push(format!("        svet{}.blink_off();", n));
+            }
+            lines.push("    }".to_string());
+            lines.push("    else {".to_string());
+            lines.extend(signal_lamps_lines(
+                signal,
+                arr(signal, "closedLamps"),
+                "        ",
+            ));
+            lines.push(format!("        svet{}.blink_off();", n));
+            lines.push("    }".to_string());
+        }
+        lines.push(format!("    svet{}.work();", n));
     }
     lines
 }

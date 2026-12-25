@@ -251,14 +251,13 @@ fn track_style(kind: &str) -> (f64, Option<&'static str>, &'static str) {
 fn lens_colors(name: &str) -> (&'static str, &'static str) {
     match name {
         "red" => ("#e02b2b", "#f6b0b0"),
-        "yellow" => ("#f0a92a", "#f8dda6"),
+        "yellow" | "yellow2" => ("#f0a92a", "#f8dda6"),
         "green" => ("#1f9d55", "#a8dcbd"),
         "lunar" => ("#8fc6f0", "#cfe6fa"),
+        "blue" => ("#2f6fe0", "#b9cdf5"),
         _ => ("#1f9d55", "#a8dcbd"),
     }
 }
-
-const LENS_ORDER: [&str; 3] = ["red", "yellow", "green"];
 
 fn draw_track(el: &Value, fr: &Frame, out: &mut Vec<String>) {
     let x = num_or(el.get("x"), 0.0);
@@ -424,11 +423,8 @@ fn draw_signal(el: &Value, fr: &Frame, out: &mut Vec<String>) {
     } else {
         false
     };
-    let aspect = if el.get("aspect").is_some() {
-        str_field(el, "aspect")
-    } else {
-        "green".to_string()
-    };
+    let lamps = crate::catalog::signal_lamp_kinds(el); // роли линз по ИСИ РЖД
+    let (active, blink) = crate::catalog::signal_aspect_lamps(el); // горящие и мигающий огни
     let m = signal_metrics(el);
     let head_w = get_f64(&m, "head_w", 0.56);
     let head_h = get_f64(&m, "head_h", 1.05);
@@ -465,21 +461,11 @@ fn draw_signal(el: &Value, fr: &Frame, out: &mut Vec<String>) {
         2.0,
     ));
 
-    let lit_index: Option<usize> = match aspect.as_str() {
-        "red" => Some(0),
-        "yellow" => Some(1),
-        "green" => Some(2),
-        "lunar" => Some(2),
-        _ => None,
-    };
-    for (i, name) in LENS_ORDER.iter().enumerate() {
-        let cy = top + head_h * (i as f64 + 0.5) / 3.0;
-        let (bright, dim) = if aspect == "lunar" && i == 2 {
-            lens_colors("lunar")
-        } else {
-            lens_colors(name)
-        };
-        let is_lit = lit_index == Some(i) && aspect != "off";
+    let count = lamps.len().max(1);
+    for (i, role) in lamps.iter().enumerate() {
+        let cy = top + head_h * (i as f64 + 0.5) / count as f64;
+        let (bright, dim) = lens_colors(role);
+        let is_lit = active.contains(&i);
         if is_lit {
             out.push(format!(
                 "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" opacity=\"0.2\"/>",
@@ -489,26 +475,26 @@ fn draw_signal(el: &Value, fr: &Frame, out: &mut Vec<String>) {
                 bright
             ));
         }
-        out.push(circle(
-            fr.px(x),
-            fr.py(cy),
-            lens,
-            if is_lit { bright } else { dim },
-            Some("#0d151c"),
-            0.7,
-        ));
-    }
-
-    if el.get("lunar").map(as_bool).unwrap_or(false) && aspect != "lunar" {
-        let cy = top + head_h * 1.1;
-        out.push(circle(
-            fr.px(x),
-            fr.py(cy),
-            lens,
-            "#cfe6fa",
-            Some("#0d151c"),
-            0.7,
-        ));
+        if is_lit && blink == Some(i) {
+            // Мигающий огонь (жёлтый мигающий, верхний мигающий жёлтый,
+            // зелёный мигающий, пригласительный лунно-белый мигающий)
+            out.push(format!(
+                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" stroke=\"#0d151c\" stroke-width=\"0.7\"><animate attributeName=\"opacity\" values=\"1;0.15;1\" dur=\"1s\" repeatCount=\"indefinite\"/></circle>",
+                f(fr.px(x)),
+                f(fr.py(cy)),
+                f(lens),
+                bright
+            ));
+        } else {
+            out.push(circle(
+                fr.px(x),
+                fr.py(cy),
+                lens,
+                if is_lit { bright } else { dim },
+                Some("#0d151c"),
+                0.7,
+            ));
+        }
     }
 
     let face = match el.get("face") {

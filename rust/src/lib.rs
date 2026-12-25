@@ -12,3 +12,4 @@ pub mod reports;
 pub mod routes;
 pub mod settings;
 pub mod simuledu_tz;
+pub mod simulide_gen;

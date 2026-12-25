@@ -20,6 +20,8 @@ trnPosAddr, eeprom_address)``, методы ``begin()``, ``updateAngles()``,
 
 from __future__ import annotations
 
+from .catalog import (SHUNT_PURPOSES, signal_aspect_lamps,
+                      signal_closed_lamps, signal_lamp_kinds)
 from .model import normalize_scheme
 
 #: Максимальный номер пина платы (Arduino Nano/Uno: D2..D13 + A0..A5)
@@ -54,21 +56,12 @@ ST_MSG = "DEBUG"
 #: Библиотека LayoutSigns (Svetofor) хранит не более 6 огней на светофор
 MAX_SIGNAL_LAMPS = 6
 
-#: Фиксированный порядок огней светофора (как в render_svg.py: 0-красный,
-#: 1-жёлтый, 2-зелёный; 3-лунный, 4/6 - резервные жёлтые огни)
-LAMP_RED = 0
-LAMP_YELLOW = 1
-LAMP_GREEN = 2
-LAMP_LUNAR = 3
-
-#: Индексы огней по умолчанию для каждого показания (aspect схемы -> огни)
-ASPECT_LAMPS = {
-    "red": (LAMP_RED,),
-    "yellow": (LAMP_YELLOW,),
-    "green": (LAMP_GREEN,),
-    "lunar": (LAMP_LUNAR,),
-    "off": (),
-}
+#: Роли огней (линз) светофора по ИСИ РЖД — порядок соответствует
+#: нумерации огней LayoutSigns: 0 — красный, 1 — жёлтый, 2 — зелёный,
+#: 3 — лунно-белый, 4 — второй (верхний) жёлтый, 5 — синий.
+#: Состав линз конкретного светофора и индексы огней для показания
+#: вычисляют функции каталога signal_lamp_kinds / signal_aspect_lamps.
+LAMP_ROLES = ("red", "yellow", "green", "lunar", "yellow2", "blue")
 
 #: Пул цифровых пинов для огней светофоров (занятые пинами стрелок пропускаются)
 DEFAULT_SIGNAL_PINS = (2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19, 5, 9, 10, 11, 12)
@@ -106,43 +99,32 @@ SIGNAL_OUTPUT = "OUTPUT"
 SIGNAL_I2C = "I2C"
 
 
-def _plan_toggles(plan):
-    """Перечень переключателей/входов управления стрелками плана.
+def _pick_control_pin(used, allow_i2c=True):
+    """Свободный пин для управляющего входа (INPUT_PULLUP).
 
-    Используется и генератором скетча, и ТЗ SimulEDU, чтобы описание
-    оборудования и прошивка строились по одному и тому же плану.
+    Сначала перебирается пул переключателей, затем все допустимые пины
+    Arduino. Возвращает ``None``, если свободных пинов нет — вызывающий
+    код добавляет предупреждение вместо ошибки.
     """
-    arrows = plan.get("arrows") or []
-    toggles = []
-    if not arrows:
-        return toggles
-    if plan.get("swMode") == "toggle":
-        pin = plan.get("swPin")
-        if pin is None:
-            return toggles
-        toggles.append({
-            "id": "toggle_1",
-            "type": "toggle",
-            "name": "Общий переключатель стрелок",
-            "controller": "arduino_1",
-            "pin": pin,
-            "mode": "INPUT_PULLUP",
-            "levels": {"HIGH": "plus", "LOW": "minus"},
-            "controls": ["servo_%d" % (arrow["index"] + 1) for arrow in arrows],
-        })
-    else:
-        for arrow in arrows:
-            toggles.append({
-                "id": "toggle_%d" % (arrow["index"] + 1),
-                "type": "toggle",
-                "name": "Переключатель стрелки №%s" % arrow["number"],
-                "controller": "arduino_1",
-                "pin": arrow["swPin"],
-                "mode": "INPUT_PULLUP",
-                "levels": {"HIGH": "plus", "LOW": "minus"},
-                "controls": ["servo_%d" % (arrow["index"] + 1)],
-            })
-    return toggles
+    candidates = list(DEFAULT_SWITCH_PINS)
+    candidates.extend(p for p in range(2, MAX_PIN + 1)
+                      if p not in DEFAULT_SWITCH_PINS)
+    for candidate in candidates:
+        if candidate in RESERVED_PINS or candidate in used:
+            continue
+        if not allow_i2c and candidate in I2C_PINS:
+            continue
+        return candidate
+    return None
+
+
+def _plan_toggles(plan):
+    """Переключатели/входы управления из готового плана.
+
+    Оставлено для совместимости: полный перечень стрелочных и сигнальных
+    переключателей формируется в :func:`plan_station`.
+    """
+    return list(plan.get("toggles") or [])
 
 
 def _collect_pin_usage(plan):
@@ -255,8 +237,13 @@ def collect_signals(scheme):
 
 
 def _signal_lamp_count(signal):
-    """Сколько огней нужно светофору: 3 цветных + лунный при флаге."""
-    return 4 if bool(signal.get("lunar")) else 3
+    """Сколько огней нужно светофору (по ИСИ РЖД).
+
+    Состав линз: маневровые/горочные — лунно-белая и синяя; остальные —
+    красная, жёлтая, зелёная; флаг «Лунно-белый огонь» добавляет лунную
+    линзу, показания «два жёлтых» и «синий» — соответствующие линзы.
+    """
+    return len(signal_lamp_kinds(signal))
 
 
 def plan_signals(scheme, used_pins, signal_mode="auto"):
@@ -279,14 +266,13 @@ def plan_signals(scheme, used_pins, signal_mode="auto"):
         label = str(signal.get("label", "") or "").strip() or ("S%d" % (index + 1))
         lamp_count = _signal_lamp_count(signal)
         aspect = str(signal.get("aspect", "green") or "green")
-        if aspect == "lunar" and lamp_count <= LAMP_LUNAR:
-            # Как в render_svg.py: при отсутствии отдельного лунного линзы
-            # лунно-белое показание загорает на третьем (зелёном) огне
-            active = (LAMP_GREEN,)
-        else:
-            active = ASPECT_LAMPS.get(aspect, ASPECT_LAMPS["green"])
-        blink = bool(signal.get("blink", False))
-        blink_lamp = active[0] if (blink and aspect != "off" and active) else None
+        active, blink_lamp = signal_aspect_lamps(signal)
+        # Закрытое состояние по ИСИ: погашенный остаётся погашенным,
+        # маневровые/горочные показывают синий огонь, остальные — красный.
+        closed_aspect = "off" if aspect == "off" else (
+            "blue" if str(signal.get("purpose") or "") in SHUNT_PURPOSES
+            else "red")
+        closed_lamps = signal_closed_lamps(signal)
         specs.append({
             "index": index,
             "id": str(signal.get("id", "") or ""),
@@ -295,6 +281,8 @@ def plan_signals(scheme, used_pins, signal_mode="auto"):
             "lampCount": lamp_count,
             "activeLamps": list(active),
             "blinkLamp": blink_lamp,
+            "closedAspect": closed_aspect,
+            "closedLamps": list(closed_lamps),
         })
 
     total = sum(spec["lampCount"] for spec in specs)
@@ -414,18 +402,24 @@ def _setup_signals(signals, pcf_modules):
                     lamp["module"], lamp["pin"]))
                 lines.append("    %s.set_pcf_pin(%d, &pcf%d, %d);" % (
                     name, lamp_index, lamp["module"], lamp["pin"]))
-        lines.extend(_signal_aspect_lines(signal, "    "))
-        if signal.get("blinkLamp") is not None:
-            lines.append("    %s.blink_on(%d);" % (name, signal["blinkLamp"]))
+        if signal.get("swPin") is not None:
+            # Управляемый светофор стартует закрытым (переключатель отпущен)
+            lines.extend(_signal_lamps_lines(
+                signal, signal.get("closedLamps") or [], "    "))
+        else:
+            lines.extend(_signal_aspect_lines(signal, "    "))
+            if signal.get("blinkLamp") is not None:
+                lines.append("    %s.blink_on(%d);" % (
+                    name, signal["blinkLamp"]))
         lines.append("    %s.save_as_default();" % name)
         lines.append("")
     return lines
 
 
-def _signal_aspect_lines(signal, indent):
-    """Выставляет огни светофора по его показанию через set()."""
+def _signal_lamps_lines(signal, lamps, indent):
+    """Выставляет огни светофора по списку активных огней."""
     name = "svet%d" % (signal["index"] + 1)
-    active = set(signal.get("activeLamps") or ())
+    active = set(lamps or ())
     lines = []
     for lamp in signal["lamps"]:
         lamp_index = lamp["lamp"]
@@ -434,10 +428,32 @@ def _signal_aspect_lines(signal, indent):
     return lines
 
 
+def _signal_aspect_lines(signal, indent):
+    """Выставляет огни светофора по его показанию через set()."""
+    return _signal_lamps_lines(signal, signal.get("activeLamps") or (), indent)
+
+
 def _signal_loop_lines(signals):
     lines = []
     for signal in signals:
-        lines.append("    svet%d.work();" % (signal["index"] + 1))
+        n = signal["index"] + 1
+        if signal.get("swPin") is not None:
+            lines.append("    // Светофор %s: LOW — открыт, HIGH — закрыт"
+                         % signal["label"])
+            lines.append("    if (digitalRead(SV%d_SW_PIN) == LOW) {" % n)
+            lines.extend(_signal_aspect_lines(signal, "        "))
+            if signal.get("blinkLamp") is not None:
+                lines.append("        svet%d.blink_on(%d);" % (
+                    n, signal["blinkLamp"]))
+            else:
+                lines.append("        svet%d.blink_off();" % n)
+            lines.append("    }")
+            lines.append("    else {")
+            lines.extend(_signal_lamps_lines(
+                signal, signal.get("closedLamps") or [], "        "))
+            lines.append("        svet%d.blink_off();" % n)
+            lines.append("    }")
+        lines.append("    svet%d.work();" % n)
     return lines
 
 
@@ -468,8 +484,13 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
     ``sw_mode``:
       * ``"toggle"`` — один общий переключатель ``SW_PIN`` на все стрелки
         (как в ArduinoStationBase.ino), пин задаётся ``sw_pin``;
-      * ``"per-arrow"`` — у каждой стрелки свой переключатель (``swPin`` в
-        свойствах стрелки или свободный пин из пула).
+      * ``"per-arrow"`` — одиночная стрелка получает свой переключатель,
+        а стрелки с одинаковым непустым ``pair`` — один общий переключатель
+        на группу; каждый сервопривод остаётся отдельным.
+    Каждый светофор получает управляющий переключатель «открыт/закрыт»:
+    нажатие открывает сигнал с показанием ``aspect`` из схемы, отпускание
+    возвращает закрытое показание по настройкам светофора. При нехватке
+    свободных пинов переключатель не создаётся и добавляется предупреждение.
     ``signal_mode``: ``auto`` / ``arduino`` / ``pcf`` / ``off``.
     ``allow_empty`` разрешает план без стрелок (для ТЗ SimulEDU).
     """
@@ -488,6 +509,7 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
 
     warnings = []
     numbers = [str(sw.get("number", "")).strip() for sw in switches]
+    pairs = [str(sw.get("pair", "") or "").strip() for sw in switches]
     empty = sum(1 for n in numbers if not n)
     if empty:
         warnings.append("У %d стрелок не указан номер — им назначены "
@@ -499,7 +521,7 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
 
     # Явные пины: проверяем и резервируем до автоматического распределения
     used = set()
-    explicit = {}
+    explicit_servo = {}
     for index, sw in enumerate(switches):
         servo_raw = _pin_number(sw.get("servoPin", 0))
         if servo_raw:
@@ -509,24 +531,63 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
                 raise ArduinoGenError(
                     "Пин %d занят несколькими устройствами" % servo_raw)
             used.add(servo_raw)
-            explicit[(index, "servo")] = servo_raw
+            explicit_servo[index] = servo_raw
 
-        if sw_mode == "toggle":
+    # Группы стрелок для режима per-arrow: pair объединяет стрелки под один
+    # переключатель, но сервоприводы и их пины остаются отдельными.
+    groups = []
+    arrow_group = {}
+    if sw_mode == "per-arrow":
+        pair_map = {}
+        for index, pair in enumerate(pairs):
+            if pair and pair in pair_map:
+                gi = pair_map[pair]
+                groups[gi]["indices"].append(index)
+                arrow_group[index] = gi
+                continue
+            if pair:
+                pair_map[pair] = len(groups)
+            gi = len(groups)
+            groups.append({"pair": pair, "indices": [index],
+                           "explicit": None, "pin": None})
+            arrow_group[index] = gi
+
+        for group in groups:
+            explicit_pins = []
+            for index in group["indices"]:
+                raw = _pin_number(switches[index].get("swPin", 0))
+                if raw:
+                    explicit_pins.append(raw)
+            if not explicit_pins:
+                continue
+            unique = sorted(set(explicit_pins))
+            nums = [numbers[i] or str(i + 1) for i in group["indices"]]
+            if len(unique) > 1:
+                if group["pair"] and len(group["indices"]) > 1:
+                    raise ArduinoGenError(
+                        "Стрелки %s объединены в пару %r, но им заданы разные "
+                        "swPin: %s" % (
+                            ", ".join("№" + n for n in nums),
+                            group["pair"],
+                            ", ".join(str(p) for p in unique)))
+                raise ArduinoGenError(
+                    "Стрелки %s: заданы разные swPin: %s" % (
+                        ", ".join("№" + n for n in nums),
+                        ", ".join(str(p) for p in unique)))
+            pin = unique[0]
+            _validate_pin(pin, "переключатель стрелки %s" % nums[0])
+            if pin in used:
+                raise ArduinoGenError(
+                    "Пин %d занят несколькими устройствами" % pin)
+            used.add(pin)
+            group["explicit"] = pin
+            group["pin"] = pin
+    else:
+        for index, sw in enumerate(switches):
             if _pin_number(sw.get("swPin", 0)):
                 warnings.append(
                     "Стрелка %s: swPin=%s игнорируется в режиме toggle"
                     % (numbers[index] or index + 1, sw.get("swPin")))
-            continue
-
-        sw_raw = _pin_number(sw.get("swPin", 0))
-        if sw_raw:
-            _validate_pin(sw_raw, "переключатель стрелки %s"
-                          % (numbers[index] or index + 1))
-            if sw_raw in used:
-                raise ArduinoGenError(
-                    "Пин %d занят несколькими устройствами" % sw_raw)
-            used.add(sw_raw)
-            explicit[(index, "sw")] = sw_raw
 
     common_sw_pin = None
     if sw_mode == "toggle":
@@ -538,9 +599,14 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
                 % common_sw_pin)
         used.add(common_sw_pin)
 
+    has_signals = bool(collect_signals(scheme)) and signal_mode != "off"
+    # В режимах auto/pcf пины A4/A5 (18,19) могут понадобиться для I2C:
+    # не занимаем их автоматическим переключателем стрелок.
+    avoid_i2c = has_signals and signal_mode in ("auto", "pcf")
+
     arrows = []
     for index, sw in enumerate(switches):
-        servo_pin = explicit.get((index, "servo"))
+        servo_pin = explicit_servo.get(index)
         if servo_pin is None:
             for candidate in DEFAULT_SERVO_PINS:
                 if candidate not in used:
@@ -554,22 +620,19 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
 
         arrow_sw_pin = None
         if sw_mode == "per-arrow":
-            arrow_sw_pin = explicit.get((index, "sw"))
-            if arrow_sw_pin is None:
-                for candidate in DEFAULT_SWITCH_PINS:
-                    if candidate not in used:
-                        arrow_sw_pin = candidate
-                        used.add(arrow_sw_pin)
-                        break
-            if arrow_sw_pin is None:
-                raise ArduinoGenError(
-                    "Не хватило свободных пинов для переключателей стрелок; "
-                    "используйте режим toggle или задайте пины явно")
+            group = groups[arrow_group[index]]
+            if group["pin"] is None:
+                group["pin"] = _pick_control_pin(
+                    used, allow_i2c=not avoid_i2c)
+                if group["pin"] is not None:
+                    used.add(group["pin"])
+            arrow_sw_pin = group["pin"]
 
         arrows.append({
             "index": index,
             "id": sw.get("id", ""),
             "number": numbers[index] or str(index + 1),
+            "pair": pairs[index],
             "servoPin": servo_pin,
             "swPin": arrow_sw_pin,
             "strAngle": _clamp_angle(sw.get("strAngle"), DEFAULT_STR_POS),
@@ -579,17 +642,127 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
             "eepromState": index * EEPROM_STRIDE + 3,
         })
 
+    if sw_mode == "per-arrow":
+        missing_arrow_numbers = []
+        for group in groups:
+            if group["pin"] is None:
+                for index in group["indices"]:
+                    missing_arrow_numbers.append(
+                        "№" + (numbers[index] or str(index + 1)))
+        if missing_arrow_numbers:
+            warnings.append(
+                "Не хватило свободных пинов Arduino для переключателей "
+                "стрелок: без переключателей остались стрелки %s; "
+                "используйте режим toggle или задайте пины явно"
+                % ", ".join(missing_arrow_numbers))
+
     signal_plan = plan_signals(scheme, used, signal_mode=signal_mode)
+    signals = signal_plan["signals"]
+    pcf_modules = signal_plan["pcfModules"]
+    warnings.extend(signal_plan["warnings"])
+
+    # Управляющие переключатели светофоров: свободные пины после огней и I2C.
+    used_after = set(used)
+    for signal in signals:
+        for lamp in signal.get("lamps") or []:
+            if lamp.get("mode") == "arduino":
+                used_after.add(lamp["pin"])
+    if pcf_modules:
+        used_after.add(18)
+        used_after.add(19)
+    missing_signal_labels = []
+    signal_toggles = []
+    for signal in signals:
+        pin = _pick_control_pin(used_after, allow_i2c=not pcf_modules)
+        if pin is None:
+            signal["swPin"] = None
+            missing_signal_labels.append(signal["label"])
+            continue
+        used_after.add(pin)
+        signal["swPin"] = pin
+        n = signal["index"] + 1
+        signal_toggles.append({
+            "id": "toggle_signal_%d" % n,
+            "type": "toggle",
+            "kind": "signal",
+            "name": "Переключатель светофора %s" % signal["label"],
+            "label": "Светофор %s" % signal["label"],
+            "controller": "arduino_1",
+            "pin": pin,
+            "mode": "INPUT_PULLUP",
+            "levels": {"HIGH": "closed", "LOW": "open"},
+            "controls": ["signal_%d" % n],
+            "signalId": signal.get("id", ""),
+            "aspect": signal.get("aspect", "green"),
+            "closedAspect": signal.get("closedAspect") or "red",
+        })
+    if missing_signal_labels:
+        warnings.append(
+            "Не хватило свободных пинов Arduino для переключателей "
+            "светофоров: без переключателей остались светофоры %s"
+            % ", ".join(missing_signal_labels))
+
+    toggles = []
+    if sw_mode == "toggle":
+        if arrows and common_sw_pin is not None:
+            toggles.append({
+                "id": "toggle_1",
+                "type": "toggle",
+                "kind": "arrow",
+                "name": "Общий переключатель стрелок",
+                "label": "SW_PIN",
+                "controller": "arduino_1",
+                "pin": common_sw_pin,
+                "mode": "INPUT_PULLUP",
+                "levels": {"HIGH": "plus", "LOW": "minus"},
+                "controls": ["servo_%d" % (arrow["index"] + 1)
+                             for arrow in arrows],
+                "pair": "",
+            })
+    else:
+        for group in groups:
+            if group["pin"] is None:
+                continue
+            indices = group["indices"]
+            nums = [numbers[i] or str(i + 1) for i in indices]
+            controls = ["servo_%d" % (i + 1) for i in indices]
+            first = indices[0]
+            if group["pair"] and len(indices) > 1:
+                tid = "toggle_pair_%d" % (first + 1)
+                name = "Переключатель спаренных стрелок %s" % "/".join(
+                    "№" + n for n in nums)
+                label = "Стрелка %s" % "/".join(nums)
+                kind = "arrow_pair"
+            else:
+                tid = "toggle_%d" % (first + 1)
+                name = "Переключатель стрелки №%s" % nums[0]
+                label = "Стрелка %s" % nums[0]
+                kind = "arrow"
+            toggles.append({
+                "id": tid,
+                "type": "toggle",
+                "kind": kind,
+                "name": name,
+                "label": label,
+                "controller": "arduino_1",
+                "pin": group["pin"],
+                "mode": "INPUT_PULLUP",
+                "levels": {"HIGH": "plus", "LOW": "minus"},
+                "controls": controls,
+                "pair": group["pair"],
+            })
+    toggles.extend(signal_toggles)
+
     plan = {
         "swMode": sw_mode,
         "swPin": common_sw_pin,
         "signalMode": signal_mode,
-        "signals": signal_plan["signals"],
-        "pcfModules": signal_plan["pcfModules"],
+        "signals": signals,
+        "pcfModules": pcf_modules,
         "arrows": arrows,
-        "warnings": warnings + signal_plan["warnings"],
+        "toggles": toggles,
+        "warnings": warnings,
     }
-    plan["toggles"] = _plan_toggles(plan)
     _validate_plan_pins(plan)
     return plan
 
@@ -601,11 +774,21 @@ def _pin_lines(plan):
                                                  arrow["servoPin"]))
     lines.append("")
     if plan["swMode"] == "toggle":
-        lines.append("#define SW_PIN %d" % plan["swPin"])
+        if plan.get("swPin") is not None:
+            lines.append("#define SW_PIN %d" % plan["swPin"])
     else:
         for arrow in plan["arrows"]:
-            lines.append("#define SW_PIN_%d %d" % (arrow["index"] + 1,
-                                                   arrow["swPin"]))
+            if arrow.get("swPin") is not None:
+                lines.append("#define SW_PIN_%d %d" % (
+                    arrow["index"] + 1, arrow["swPin"]))
+    signal_pins = [signal for signal in (plan.get("signals") or [])
+                   if signal.get("swPin") is not None]
+    if signal_pins:
+        lines.append("")
+        lines.append("// Переключатели светофоров: LOW — открыт, HIGH — закрыт")
+        for signal in signal_pins:
+            lines.append("#define SV%d_SW_PIN %d" % (
+                signal["index"] + 1, signal["swPin"]))
     return lines
 
 
@@ -622,11 +805,21 @@ def _arrow_objects(plan):
 def _setup_pins(plan):
     lines = []
     if plan["swMode"] == "toggle":
-        lines.append("    pinMode(SW_PIN, INPUT_PULLUP);")
+        if plan.get("swPin") is not None:
+            lines.append("    pinMode(SW_PIN, INPUT_PULLUP);")
     else:
+        seen = set()
         for arrow in plan["arrows"]:
+            pin = arrow.get("swPin")
+            if pin is None or pin in seen:
+                continue
+            seen.add(pin)
             lines.append("    pinMode(SW_PIN_%d, INPUT_PULLUP);"
                          % (arrow["index"] + 1))
+    for signal in plan.get("signals") or []:
+        if signal.get("swPin") is not None:
+            lines.append("    pinMode(SV%d_SW_PIN, INPUT_PULLUP);"
+                         % (signal["index"] + 1))
     return lines
 
 
@@ -634,6 +827,8 @@ def _process_arrows(plan):
     lines = []
     arrows = plan["arrows"]
     if plan["swMode"] == "toggle":
+        if not arrows or plan.get("swPin") is None:
+            return lines
         lines.append("    // HIGH переключателя — положение \"+\", LOW — \"-\"")
         lines.append("    bool plus = (digitalRead(SW_PIN) == HIGH);")
         lines.append("    if (plus) {")
@@ -647,6 +842,8 @@ def _process_arrows(plan):
     else:
         lines.append("    // У каждой стрелки свой переключатель: HIGH — \"+\", LOW — \"-\"")
         for arrow in arrows:
+            if arrow.get("swPin") is None:
+                continue
             n = arrow["index"] + 1
             lines.append("    if (digitalRead(SW_PIN_%d) == HIGH) {" % n)
             lines.append("        ws%d.switchStraight();" % n)
