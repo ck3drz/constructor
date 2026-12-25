@@ -10,7 +10,126 @@ const RISE: f64 = 2.0;
 fn with_routes(mut scheme: Value) -> Value {
     let (built, _) = crate::routes::build_routes(&scheme, false);
     scheme["routes"] = Value::Array(built);
+    apply_isy_aspects(&mut scheme);
     scheme
+}
+
+/// Показания маршрутов примеров по ИСИ РЖД (п. 14, 16, 19).
+fn apply_isy_aspects(scheme: &mut Value) {
+    let elements = match scheme.get("elements").and_then(Value::as_array) {
+        Some(list) => list.clone(),
+        None => return,
+    };
+    let mut by_id = std::collections::HashMap::new();
+    let mut main_tracks = std::collections::HashSet::new();
+    for el in &elements {
+        if let Some(id) = el.get("id").and_then(Value::as_str) {
+            by_id.insert(id.to_string(), el.clone());
+        }
+        if el.get("type").and_then(Value::as_str) == Some("track")
+            && el.get("kind").and_then(Value::as_str) == Some("main")
+        {
+            if let Some(label) = el.get("label").and_then(Value::as_str) {
+                main_tracks.insert(label.to_string());
+            }
+        }
+    }
+
+    let next_open = |route: &Value| -> bool {
+        let Some(nxt) = route
+            .get("toSignal")
+            .and_then(Value::as_str)
+            .and_then(|id| by_id.get(id))
+        else {
+            return false;
+        };
+        if nxt.get("type").and_then(Value::as_str) != Some("signal") {
+            return false;
+        }
+        let purpose = nxt
+            .get("purpose")
+            .and_then(Value::as_str)
+            .unwrap_or("выходной");
+        if crate::catalog::SHUNT_PURPOSES.contains(&purpose) {
+            return false;
+        }
+        let aspect = nxt.get("aspect").and_then(Value::as_str).unwrap_or("");
+        !matches!(aspect, "" | "red" | "blue" | "off")
+    };
+
+    let Some(routes) = scheme.get_mut("routes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for route in routes.iter_mut() {
+        let signal_id = route
+            .get("signal")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let purpose = by_id
+            .get(&signal_id)
+            .and_then(|signal| signal.get("purpose"))
+            .and_then(Value::as_str)
+            .unwrap_or("выходной")
+            .to_string();
+        let kind = route
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("train")
+            .to_string();
+        if kind == "shunting" || crate::catalog::SHUNT_PURPOSES.contains(&purpose.as_str()) {
+            route["aspect"] = json!("lunar");
+            continue;
+        }
+        let deviation = route
+            .get("switches")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("pos").and_then(Value::as_str) == Some("minus"))
+            })
+            .unwrap_or(false);
+        let route_type = route
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let open = next_open(route);
+        let aspect = match route_type.as_str() {
+            "receive" | "through" => {
+                if deviation {
+                    if open {
+                        "two_yellow_blink"
+                    } else {
+                        "two_yellow"
+                    }
+                } else if open {
+                    "green"
+                } else {
+                    "yellow"
+                }
+            }
+            "departure" => {
+                let from_track = route
+                    .get("fromTrack")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if main_tracks.contains(&from_track) && deviation {
+                    if open {
+                        "two_yellow_blink"
+                    } else {
+                        "two_yellow"
+                    }
+                } else {
+                    "green"
+                }
+            }
+            _ => "green",
+        };
+        route["aspect"] = json!(aspect);
+    }
 }
 
 fn switch(x: f64, y: f64, number: &str, hand: &str, branch: &str, mark: &str) -> Value {
@@ -50,15 +169,15 @@ pub fn demo_scheme() -> Value {
         switch(26.0, 6.0, "10", "right", "down", "1/9"),
     ];
     for (label, purpose, kind, face, aspect, side, lside, x, y) in [
-        ("Н", "входной", "mast", "left", "green", "up", "left", 56.0, 0.0),
-        ("Ч", "входной", "mast", "right", "green", "down", "right", -26.0, 6.0),
+        ("Н", "входной", "mast", "left", "two_yellow", "up", "left", 56.0, 0.0),
+        ("Ч", "входной", "mast", "right", "two_yellow", "down", "right", -26.0, 6.0),
         ("Н1", "выходной", "mast", "left", "red", "up", "left", -18.0, 0.0),
-        ("Н3", "выходной", "mast", "left", "red", "down", "left", -14.0, 2.0),
-        ("Н5", "выходной", "mast", "left", "red", "down", "left", -6.0, 4.0),
+        ("Н3", "выходной", "mast", "left", "red", "up", "left", -14.0, 2.0),
+        ("Н5", "выходной", "mast", "left", "red", "up", "left", -6.0, 4.0),
         ("Ч2", "выходной", "mast", "right", "green", "down", "right", 36.0, 6.0),
         ("Ч4", "выходной", "mast", "right", "red", "down", "right", 36.0, 4.0),
         ("Ч6", "выходной", "mast", "right", "red", "down", "right", 22.0, 2.0),
-        ("М2", "маневровый", "dwarf", "right", "lunar", "up", "left", 20.0, 4.0),
+        ("М2", "маневровый", "dwarf", "right", "lunar", "down", "left", 20.0, 4.0),
         ("М4", "маневровый", "dwarf", "left", "lunar", "up", "left", 40.0, 8.0),
     ] {
         elements.push(make_element(
@@ -110,9 +229,9 @@ pub fn mini_test_station() -> Value {
         switch(6.0, 0.0, "1", "right", "down", "1/9"),
         switch(12.0, 2.0, "2", "right", "down", "1/9"),
         switch(38.0, 2.0, "3", "left", "up", "1/9"),
-        make_element("signal", -2.0, 0.0, json!({"label":"Н","purpose":"входной","kind":"mast","face":"right","aspect":"green","side":"up","labelSide":"left"})),
-        make_element("signal", 42.0, 0.0, json!({"label":"Ч1","purpose":"выходной","kind":"mast","face":"right","aspect":"red","side":"up","labelSide":"right"})),
-        make_element("signal", 42.0, 2.0, json!({"label":"Ч2","purpose":"выходной","kind":"mast","face":"right","aspect":"red","side":"up","labelSide":"right"})),
+        make_element("signal", -2.0, 0.0, json!({"label":"Н","purpose":"входной","kind":"mast","face":"right","aspect":"two_yellow","side":"down","labelSide":"left"})),
+        make_element("signal", 42.0, 0.0, json!({"label":"Ч1","purpose":"выходной","kind":"mast","face":"right","aspect":"red","side":"down","labelSide":"right"})),
+        make_element("signal", 42.0, 2.0, json!({"label":"Ч2","purpose":"выходной","kind":"mast","face":"right","aspect":"red","side":"down","labelSide":"right"})),
         make_element("insulation", -4.0, 0.0, json!({})),
         make_element("insulation", 44.0, 0.0, json!({})),
         make_element("insulation", 44.0, 2.0, json!({})),
