@@ -44,8 +44,8 @@ DEFAULT_SWITCH_PINS = (5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19)
 DEFAULT_STR_POS = 50
 DEFAULT_TRN_POS = 150
 
-#: Максимум стрелок, которые перебирает программатор (Programmer.ino)
-MAX_ARROWS = 20
+#: Максимум стрелок, которые перебирает программатор (MAX_ARROWS в Programmer.ino)
+MAX_ARROWS = 64
 
 #: Размер структуры arrowInf (4 байта) — шаг адресов EEPROM
 EEPROM_STRIDE = 4

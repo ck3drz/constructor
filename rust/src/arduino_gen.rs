@@ -32,7 +32,8 @@ pub const DEFAULT_STR_POS: i32 = 50;
 pub const DEFAULT_TRN_POS: i32 = 150;
 
 /// Максимум стрелок, которые перебирает программатор
-pub const MAX_ARROWS: usize = 20;
+/// (соответствует `#define MAX_ARROWS` в `Programmer.ino` проекта stationProgrammer)
+pub const MAX_ARROWS: usize = 64;
 
 /// Размер структуры arrowInf (4 байта) — шаг адресов EEPROM
 pub const EEPROM_STRIDE: i64 = 4;
