@@ -198,11 +198,79 @@ window.Rail = window.Rail || {};
     }
   };
 
-  Rail.signalMetrics = function (el) {
-    if (Rail.prop(el, 'kind', 'mast') === 'dwarf') {
-      return { head_w: 0.72, head_h: 0.80, lens: 0.125, mast_h: 0.10 };
+  /* Показания и роли линз по ИСИ РЖД (приложение № 1 к ПТЭ, приказ
+     Минтранса РФ от 23.06.2022 № 250) — зеркало railway/catalog.py. */
+  const ASPECT_LAMPS = {
+    green: [['green'], null],
+    yellow_blink: [['yellow'], 'yellow'],
+    yellow: [['yellow'], null],
+    two_yellow_blink: [['yellow', 'yellow2'], 'yellow2'],
+    two_yellow: [['yellow', 'yellow2'], null],
+    red: [['red'], null],
+    lunar: [['lunar'], null],
+    lunar_blink: [['lunar'], 'lunar'],
+    blue: [['blue'], null],
+    green_blink: [['green'], 'green'],
+    green_yellow: [['green', 'yellow'], null],
+    off: [[], null],
+  };
+  const SHUNT_PURPOSES = ['маневровый', 'горочный'];
+
+  /** Набор линз (ролей огней) светофора по ИСИ. */
+  Rail.signalLampKinds = function (el) {
+    const purpose = String(Rail.prop(el, 'purpose', 'выходной') || 'выходной');
+    let lamps;
+    if (SHUNT_PURPOSES.indexOf(purpose) >= 0) {
+      lamps = ['lunar', 'blue'];
+    } else {
+      lamps = ['red', 'yellow', 'green'];
+      if (Rail.prop(el, 'lunar', false)) lamps.push('lunar');
     }
-    return { head_w: 0.56, head_h: 1.05, lens: 0.115, mast_h: 0.75 };
+    const aspect = String(Rail.prop(el, 'aspect', 'green') || 'green');
+    const def = ASPECT_LAMPS[aspect] || ASPECT_LAMPS.green;
+    def[0].forEach(function (role) {
+      if (lamps.indexOf(role) >= 0) return;
+      // Без отдельного лунного огня лунно-белое показание светит зелёной линзой
+      if (role === 'lunar') return;
+      lamps.push(role);
+    });
+    return lamps;
+  };
+
+  /** { active: [индексы горящих огней], blink: индекс мигающего или null } */
+  Rail.signalAspectLamps = function (el) {
+    const lamps = Rail.signalLampKinds(el);
+    const aspect = String(Rail.prop(el, 'aspect', 'green') || 'green');
+    const def = ASPECT_LAMPS[aspect] || ASPECT_LAMPS.green;
+    const indexOf = function (role) {
+      if (lamps.indexOf(role) >= 0) return lamps.indexOf(role);
+      const fallback = { lunar: 'green', yellow2: 'yellow' }[role];
+      return fallback && lamps.indexOf(fallback) >= 0 ? lamps.indexOf(fallback) : -1;
+    };
+    const active = [];
+    def[0].forEach(function (role) {
+      const i = indexOf(role);
+      if (i >= 0 && active.indexOf(i) < 0) active.push(i);
+    });
+    let blink = def[1] === null ? -1 : indexOf(def[1]);
+    if (Rail.prop(el, 'blink', false) && aspect !== 'off' && active.length && blink < 0) {
+      blink = active[0];
+    }
+    return { active: active, blink: blink < 0 ? null : blink };
+  };
+
+  Rail.signalMetrics = function (el) {
+    let head_w, head_h, lens, mast_h;
+    if (Rail.prop(el, 'kind', 'mast') === 'dwarf') {
+      head_w = 0.72; head_h = 0.80; lens = 0.125; mast_h = 0.10;
+    } else {
+      head_w = 0.56; head_h = 1.05; lens = 0.115; mast_h = 0.75;
+    }
+    // Высота головки растёт, если линз больше трёх (шаг между линзами — 2.6 радиуса)
+    const count = el.type === 'signal' ? Rail.signalLampKinds(el).length : 3;
+    const min_h = lens * 2.6 * Math.max(count, 1);
+    if (min_h > head_h) head_h = Math.round(min_h * 1000) / 1000;
+    return { head_w: head_w, head_h: head_h, lens: lens, mast_h: mast_h };
   };
 
   Rail.signalHeight = function (el) {

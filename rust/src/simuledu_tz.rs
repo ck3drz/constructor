@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Map, Value};
 
 use crate::arduino_gen::{field_py_str, field_stripped, plan_station, py_str, py_truthy};
+use crate::catalog::{aspect_lamps, signal_lamp_kinds};
 use crate::jsonutil::{as_f64, round_num};
 use crate::model::normalize_scheme;
 
@@ -31,15 +32,17 @@ pub const PRIMITIVE_TYPES: [&str; 10] = [
 /// Декоративные элементы схемы — в минимальную схему не включаются
 pub const EXCLUDED_TYPES: [&str; 4] = ["platform", "boundary", "arrow", "text"];
 
-fn lamp_color(lamp_index: i64) -> (String, String, String) {
-    match lamp_index {
-        0 => ("red".into(), "красный".into(), "#e02b2b".into()),
-        1 => ("yellow".into(), "жёлтый".into(), "#f0a92a".into()),
-        2 => ("green".into(), "зелёный".into(), "#1f9d55".into()),
-        3 => ("lunar".into(), "лунный".into(), "#8fc6f0".into()),
-        other => (
-            format!("lamp{}", other),
-            format!("огонь {}", other),
+fn lamp_color(role: &str, lamp_index: i64) -> (String, String, String) {
+    match role {
+        "red" => ("red".into(), "красный".into(), "#e02b2b".into()),
+        "yellow" => ("yellow".into(), "жёлтый".into(), "#f0a92a".into()),
+        "yellow2" => ("yellow".into(), "верхний жёлтый".into(), "#f0a92a".into()),
+        "green" => ("green".into(), "зелёный".into(), "#1f9d55".into()),
+        "lunar" => ("lunar".into(), "лунный".into(), "#8fc6f0".into()),
+        "blue" => ("blue".into(), "синий".into(), "#2f6fe0".into()),
+        _ => (
+            format!("lamp{}", lamp_index),
+            format!("огонь {}", lamp_index),
             "#ffffff".to_string(),
         ),
     }
@@ -137,21 +140,28 @@ fn track_sort_key(element: &Value) -> (u8, String, f64, f64) {
     }
 }
 
-fn active_lamps_for_aspect(aspect: &str, lamp_count: i64) -> Vec<i64> {
-    match aspect {
-        "red" => vec![0],
-        "yellow" => vec![1],
-        "green" => vec![2],
-        "lunar" => {
-            if lamp_count > 3 {
-                vec![3]
-            } else {
-                vec![2]
+/// Активные огни маршрута по ролям линз светофора (ИСИ РЖД).
+fn active_lamps_for_roles(aspect: &str, roles: &[String]) -> Vec<i64> {
+    let (roles_on, _) = aspect_lamps(aspect);
+    let mut active: Vec<i64> = Vec::new();
+    for role in roles_on {
+        let index = if let Some(pos) = roles.iter().position(|r| r == role) {
+            Some(pos)
+        } else if *role == "lunar" {
+            roles.iter().position(|r| r == "green")
+        } else if *role == "yellow2" {
+            roles.iter().position(|r| r == "yellow")
+        } else {
+            None
+        };
+        if let Some(index) = index {
+            let index = index as i64;
+            if !active.contains(&index) {
+                active.push(index);
             }
         }
-        "off" => vec![],
-        _ => vec![2],
     }
+    active
 }
 
 fn signal_meta(elements: &[Value]) -> HashMap<String, Value> {
@@ -168,7 +178,7 @@ fn signal_meta(elements: &[Value]) -> HashMap<String, Value> {
 struct GroupInfo {
     id: String,
     label: String,
-    lamp_count: i64,
+    lamp_roles: Vec<String>,
     led_ids: Vec<String>,
 }
 
@@ -262,6 +272,12 @@ fn leds_and_signals(
         let source = meta.get(&signal_id);
         let empty = Map::new();
         let source_map = source.and_then(Value::as_object).unwrap_or(&empty);
+        let empty_signal = json!({});
+        let source_value = source.unwrap_or(&empty_signal);
+        let roles: Vec<String> = signal_lamp_kinds(source_value)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
         let purpose = source_map
             .get("purpose")
             .cloned()
@@ -287,7 +303,11 @@ fn leds_and_signals(
         let mut led_ids: Vec<Value> = Vec::new();
         for lamp in arr_slice(signal, "lamps") {
             let lamp_index = iv(lamp, "lamp", 0);
-            let (color_key, color_label, color_hex) = lamp_color(lamp_index);
+            let role = roles
+                .get(lamp_index as usize)
+                .map(String::as_str)
+                .unwrap_or("");
+            let (color_key, color_label, color_hex) = lamp_color(role, lamp_index);
             let led_id = format!("led_{}_{}", index + 1, lamp_index);
             led_ids.push(Value::String(led_id.clone()));
             let lamp_mode = lamp.get("mode").and_then(Value::as_str).unwrap_or("");
@@ -342,6 +362,7 @@ fn leds_and_signals(
             "face": face,
             "aspect": aspect,
             "lampCount": lamp_count,
+            "lampRoles": roles,
             "activeLamps": active_sorted,
             "ledIds": led_ids,
             "controller": "Svetofor (LayoutSigns)",
@@ -349,7 +370,7 @@ fn leds_and_signals(
         let info = GroupInfo {
             id: group_id,
             label,
-            lamp_count,
+            lamp_roles: roles,
             led_ids: led_ids
                 .iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
@@ -523,7 +544,7 @@ fn route_actions(
             Some(_) => "",
             None => "green",
         };
-        let active: HashSet<i64> = active_lamps_for_aspect(aspect, group.lamp_count)
+        let active: HashSet<i64> = active_lamps_for_roles(aspect, &group.lamp_roles)
             .into_iter()
             .collect();
         for led_id in &group.led_ids {

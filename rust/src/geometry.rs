@@ -302,11 +302,22 @@ fn prop_str(el: &Value, key: &str) -> String {
 }
 
 pub fn signal_metrics(el: &Value) -> Value {
-    if prop(el, "kind", Some(json!("mast"))).as_str() == Some("dwarf") {
-        json!({"head_w": 0.72, "head_h": 0.80, "lens": 0.125, "mast_h": 0.10})
+    let (head_w, mut head_h, lens, mast_h) =
+        if prop(el, "kind", Some(json!("mast"))).as_str() == Some("dwarf") {
+            (0.72, 0.80, 0.125, 0.10)
+        } else {
+            (0.56, 1.05, 0.115, 0.75)
+        };
+    let count = if el.get("type").and_then(Value::as_str) == Some("signal") {
+        catalog::signal_lamp_kinds(el).len()
     } else {
-        json!({"head_w": 0.56, "head_h": 1.05, "lens": 0.115, "mast_h": 0.75})
+        3
+    };
+    let min_h = lens * 2.6 * (count.max(1) as f64);
+    if min_h > head_h {
+        head_h = round_num(min_h, 3);
     }
+    json!({"head_w": head_w, "head_h": head_h, "lens": lens, "mast_h": mast_h})
 }
 
 pub fn signal_height(el: &Value) -> f64 {

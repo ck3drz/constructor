@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 from . import arduino_gen
+from .catalog import ASPECT_LAMPS, signal_lamp_kinds
 from .model import normalize_scheme
 
 TZ_VERSION = "2.0"
@@ -40,13 +41,15 @@ PRIMITIVE_TYPES = (
 #: Декоративные элементы схемы — в минимальную схему не включаются
 EXCLUDED_TYPES = ("platform", "boundary", "arrow", "text")
 
-#: Огни LayoutSigns/render_svg: 0 — красный, 1 — жёлтый, 2 — зелёный,
-#: 3 — лунный (если у светофора включён лунный огонь)
+#: Огни светофора по ИСИ РЖД: роль линзы -> цвет (общий для LayoutSigns
+#: и render_svg; состав линз и их порядок задаёт signal_lamp_kinds)
 LAMP_COLORS = {
-    0: {"key": "red", "label": "красный", "hex": "#e02b2b"},
-    1: {"key": "yellow", "label": "жёлтый", "hex": "#f0a92a"},
-    2: {"key": "green", "label": "зелёный", "hex": "#1f9d55"},
-    3: {"key": "lunar", "label": "лунный", "hex": "#8fc6f0"},
+    "red": {"key": "red", "label": "красный", "hex": "#e02b2b"},
+    "yellow": {"key": "yellow", "label": "жёлтый", "hex": "#f0a92a"},
+    "yellow2": {"key": "yellow", "label": "верхний жёлтый", "hex": "#f0a92a"},
+    "green": {"key": "green", "label": "зелёный", "hex": "#1f9d55"},
+    "lunar": {"key": "lunar", "label": "лунный", "hex": "#8fc6f0"},
+    "blue": {"key": "blue", "label": "синий", "hex": "#2f6fe0"},
 }
 
 
@@ -92,18 +95,22 @@ def _track_sort_key(element):
     return (1, "", _as_float(element.get("y")), _as_float(element.get("x")))
 
 
-def _active_lamps_for_aspect(aspect, lamp_count):
-    if aspect == "red":
-        return [0]
-    if aspect == "yellow":
-        return [1]
-    if aspect == "green":
-        return [2]
-    if aspect == "lunar":
-        return [3] if lamp_count > 3 else [2]
-    if aspect == "off":
-        return []
-    return [2]
+def _active_lamps_for_roles(aspect, roles):
+    """Активные огни маршрута по ролям линз светофора (ИСИ РЖД)."""
+    roles_on, _ = ASPECT_LAMPS.get(aspect, ASPECT_LAMPS["green"])
+    active = []
+    for role in roles_on:
+        if role in roles:
+            index = roles.index(role)
+        elif role == "lunar" and "green" in roles:
+            index = roles.index("green")
+        elif role == "yellow2" and "yellow" in roles:
+            index = roles.index("yellow")
+        else:
+            continue
+        if index not in active:
+            active.append(index)
+    return active
 
 
 def _signal_meta(elements):
@@ -174,13 +181,15 @@ def _leds_and_signals(plan, elements):
     for signal in plan["signals"]:
         group_id = "signal_%d" % (signal["index"] + 1)
         source = signal_meta.get(signal.get("id", ""), {})
+        roles = signal_lamp_kinds(source)
         active = set(signal.get("activeLamps") or [])
         led_ids = []
         for lamp in signal["lamps"]:
             lamp_index = lamp["lamp"]
+            role = roles[lamp_index] if lamp_index < len(roles) else ""
             color = LAMP_COLORS.get(
-                lamp_index, {"key": "lamp%d" % lamp_index,
-                             "label": "огонь %d" % lamp_index, "hex": "#ffffff"})
+                role, {"key": "lamp%d" % lamp_index,
+                       "label": "огонь %d" % lamp_index, "hex": "#ffffff"})
             led_id = "led_%d_%d" % (signal["index"] + 1, lamp_index)
             led_ids.append(led_id)
             led = {
@@ -223,6 +232,7 @@ def _leds_and_signals(plan, elements):
             "face": source.get("face", ""),
             "aspect": signal["aspect"],
             "lampCount": signal["lampCount"],
+            "lampRoles": roles,
             "activeLamps": list(active),
             "ledIds": led_ids,
             "controller": "Svetofor (LayoutSigns)",
@@ -338,8 +348,8 @@ def _route_actions(route, arrows_by_id, signal_groups_by_source_id,
     if group is None:
         group = signal_groups_by_id.get(str(route.get("signal", "")))
     if group:
-        active = set(_active_lamps_for_aspect(route.get("aspect", "green"),
-                                              group["lampCount"]))
+        active = set(_active_lamps_for_roles(
+            route.get("aspect", "green"), group.get("lampRoles") or []))
         for led_id in group["ledIds"]:
             led = leds_by_id.get(led_id)
             if not led:

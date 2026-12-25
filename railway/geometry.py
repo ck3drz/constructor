@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 
-from .catalog import ELEMENT_BY_TYPE, GRID
+from .catalog import ELEMENT_BY_TYPE, GRID, signal_lamp_kinds
 
 
 def _num(value, default=0.0):
@@ -240,10 +240,24 @@ def bbox(el):
 
 
 def signal_metrics(el):
-    """Размеры головки светофора в клетках (общие для рендерера и bbox)."""
+    """Размеры головки светофора в клетках (общие для рендерера и bbox).
+
+    Высота головки растёт, если линз больше трёх (два жёлтых огня,
+    лунно-белая линза у мачтового или синий огонь): шаг между линзами —
+    2.6 радиуса.
+    """
     if prop(el, "kind", "mast") == "dwarf":
-        return {"head_w": 0.72, "head_h": 0.80, "lens": 0.125, "mast_h": 0.10}
-    return {"head_w": 0.56, "head_h": 1.05, "lens": 0.115, "mast_h": 0.75}
+        head_w, head_h, lens, mast_h = 0.72, 0.80, 0.125, 0.10
+    else:
+        head_w, head_h, lens, mast_h = 0.56, 1.05, 0.115, 0.75
+    if el.get("type") == "signal":
+        count = len(signal_lamp_kinds(el))
+    else:
+        count = 3
+    min_h = lens * 2.6 * max(count, 1)
+    if min_h > head_h:
+        head_h = round(min_h, 3)
+    return {"head_w": head_w, "head_h": head_h, "lens": lens, "mast_h": mast_h}
 
 
 def signal_height(el):
