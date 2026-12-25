@@ -45,6 +45,8 @@
         <button data-act="export-simulide" role="menuitem" tabindex="-1">Скачать схему SimulIDE (.sim1)</button>
         <button data-act="view-simuledu-tz" role="menuitem" tabindex="-1">Просмотреть ТЗ для SimulEDU…</button>
         <button data-act="export-simuledu-tz" role="menuitem" tabindex="-1">Скачать ТЗ для SimulEDU (JSON)</button>
+        <div class="menu-label">ИИ и MCP</div>
+        <button data-act="mcp-settings" role="menuitem" tabindex="-1">Подключение ИИ (MCP)…</button>
         <div class="menu-label">Проект</div>
         <button data-act="duplicate" role="menuitem" tabindex="-1">Дублировать схему</button>
         <button data-act="export-all" role="menuitem" tabindex="-1">Экспорт всех схем (JSON)</button>
@@ -156,6 +158,8 @@
     <div class="tab-body hidden" id="tab-report"></div>
   </aside>
 </main>
+
+{% include "mcp-settings.html" %}
 {% endblock %}
 
 {% block scripts %}
@@ -167,5 +171,6 @@
 <script src="{{ url_for('static', filename='js/geometry.js') }}"></script>
 <script src="{{ url_for('static', filename='js/render.js') }}"></script>
 <script src="{{ url_for('static', filename='js/dep-table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/mcp-settings.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor.js') }}"></script>
 {% endblock %}

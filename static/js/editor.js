@@ -2760,6 +2760,9 @@
             .catch(function (error) { toast(error.message, { type: 'error' }); });
         });
         break;
+      case 'mcp-settings':
+        if (window.McpSettings) window.McpSettings.open();
+        break;
       case 'delete':
         if (!window.confirm('Удалить схему без возможности восстановления?')) return;
         api('/api/schemes/' + state.schemeId, { method: 'DELETE' })

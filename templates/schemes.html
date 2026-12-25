@@ -9,6 +9,8 @@
     <span class="brand-text">Конструктор путевых схем</span>
   </span>
   <div class="spacer"></div>
+  <button id="btn-mcp-settings" data-open-mcp-settings
+          title="Подключение ИИ-ассистента к схемам по MCP">MCP / ИИ</button>
   <button id="btn-test-station" title="3 пути, 3 стрелки, 3 светофора">+ Демо-станция (3 пути)</button>
   <button id="btn-new" class="primary">+ Новая схема</button>
 </header>
@@ -90,9 +92,12 @@
     </form>
   </div>
 </div>
+
+{% include "mcp-settings.html" %}
 {% endblock %}
 
 {% block scripts %}
 <script>window.CATALOG = {{ catalog | tojson }};</script>
+<script src="{{ url_for('static', filename='js/mcp-settings.js') }}"></script>
 <script src="{{ url_for('static', filename='js/schemes.js') }}"></script>
 {% endblock %}

@@ -25,7 +25,8 @@
       "../../static": "static",
       "../../templates": "templates",
       "../../railway/arduino_libs": "railway/arduino_libs",
-      "../target/debug/station-scheme": "station-scheme"
+      "../target/debug/station-scheme": "station-scheme",
+      "../target/debug/station-scheme-mcp": "station-scheme-mcp"
     }
   }
 }

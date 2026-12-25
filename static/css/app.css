@@ -904,3 +904,65 @@ textarea:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible,
   .inspector-panel { width: 250px; }
   .palette-foot { display: none; }
 }
+
+/* ------------------------------------------------------- Настройки MCP */
+
+.mcp-modal {
+  width: min(760px, 96vw);
+  max-height: 92vh;
+}
+.mcp-modal .modal-body {
+  overflow: auto;
+  padding: 14px 16px 18px;
+}
+.mcp-note { margin: 0 0 12px; font-size: 12.5px; line-height: 1.45; }
+.mcp-section {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: #fff;
+}
+.mcp-section h3 { margin: 0 0 8px; font-size: 13.5px; }
+.mcp-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mcp-check input { margin: 0; }
+.mcp-details { margin-top: 10px; }
+.mcp-copy-row { display: flex; gap: 6px; align-items: center; }
+.mcp-copy-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+.mcp-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.45; }
+.mcp-config {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7f9fb;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+  overflow: auto;
+  max-height: 180px;
+}
+.mcp-status { margin: 8px 0 0; font-size: 12.5px; }
+.mcp-status.on { color: var(--ok); font-weight: 600; }
+.mcp-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #f0c4bd;
+  border-radius: 8px;
+  background: #fdf1ef;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+.mcp-warn { color: var(--danger); }
