@@ -12,6 +12,11 @@ const SERVER_NAME: &str = "station-scheme.exe";
 const SERVER_NAME: &str = "station-scheme";
 
 #[cfg(windows)]
+const MCP_NAME: &str = "station-scheme-mcp.exe";
+#[cfg(not(windows))]
+const MCP_NAME: &str = "station-scheme-mcp";
+
+#[cfg(windows)]
 mod win_job {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
@@ -108,6 +113,34 @@ fn server_exe(resource_dir: Option<&Path>) -> PathBuf {
     candidates.into_iter().next().unwrap_or_else(|| PathBuf::from(name))
 }
 
+/// Бинарник MCP-сервера для конфигурации stdio-клиентов и подсказки в UI.
+fn mcp_exe(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("STATION_MCP_EXE") {
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+    let name = MCP_NAME;
+    let mut candidates = Vec::new();
+    if let Some(dir) = resource_dir {
+        candidates.push(dir.join(name));
+        candidates.push(dir.join("resources").join(name));
+        candidates.push(dir.join("resources").join("binaries").join(name));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(name));
+            candidates.push(dir.join("resources").join(name));
+            candidates.push(dir.join("resources").join("binaries").join(name));
+        }
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    candidates.push(manifest.join("..").join("target").join("debug").join(name));
+    candidates.push(manifest.join("..").join("target").join("release").join(name));
+    candidates.into_iter().find(|p| p.exists())
+}
+
 fn default_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("STATION_DATA_DIR") {
         return PathBuf::from(dir);
@@ -138,6 +171,9 @@ fn start_server(port: u16, resource_dir: Option<&Path>) -> Option<ServerGuard> {
     let db_path = data_dir.join("schemes.db");
     let mut cmd = Command::new(&exe);
     cmd.env("PORT", port.to_string()).env("SCHEME_DB", &db_path);
+    if let Some(mcp) = mcp_exe(resource_dir) {
+        cmd.env("STATION_MCP_EXE", &mcp);
+    }
     let mut resource_roots: Vec<PathBuf> = Vec::new();
     if let Some(dir) = resource_dir {
         resource_roots.push(dir.to_path_buf());
@@ -164,6 +200,41 @@ fn start_server(port: u16, resource_dir: Option<&Path>) -> Option<ServerGuard> {
         child: Some(child),
         job,
     })
+}
+
+fn settings_file(data_dir: &Path) -> PathBuf {
+    if let Ok(path) = std::env::var("STATION_SETTINGS") {
+        if !path.trim().is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    data_dir.join("station-settings.json")
+}
+
+/// Постоянный порт HTTP MCP-сервера, если он включён в настройках приложения.
+/// Сервер пишет `station-settings.json` в каталог данных; при следующем запуске
+/// Tauri старается занять этот порт, чтобы адрес `/mcp` не менялся.
+fn preferred_port(data_dir: &Path) -> Option<u16> {
+    let text = std::fs::read_to_string(settings_file(data_dir)).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let mcp = value.get("mcp")?;
+    if !mcp
+        .get("httpEnabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let port = mcp.get("httpPort").and_then(serde_json::Value::as_u64)?;
+    if (1024..=65535).contains(&port) {
+        Some(port as u16)
+    } else {
+        None
+    }
+}
+
+fn port_is_free(port: u16) -> bool {
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
 fn free_port() -> u16 {
@@ -233,11 +304,15 @@ impl Drop for ServerGuard {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let data_dir = default_data_dir();
     let port = std::env::var("STATION_PORT")
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
-        .unwrap_or_else(free_port);
-    let data_dir = default_data_dir();
+        .unwrap_or_else(|| {
+            preferred_port(&data_dir)
+                .filter(|port| port_is_free(*port))
+                .unwrap_or_else(free_port)
+        });
     let webview_dir = webview_data_dir(&data_dir);
     let _ = std::fs::create_dir_all(&webview_dir);
     if std::env::var("WEBVIEW2_USER_DATA_FOLDER").is_err() {

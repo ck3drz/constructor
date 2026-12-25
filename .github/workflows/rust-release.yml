@@ -64,6 +64,7 @@ jobs:
           $path = 'rust/src-tauri/tauri.windows.conf.json'
           $text = Get-Content -Path $path -Raw
           $text = $text.Replace('../target/debug/station-scheme.exe', '../target/release/station-scheme.exe')
+          $text = $text.Replace('../target/debug/station-scheme-mcp.exe', '../target/release/station-scheme-mcp.exe')
           Set-Content -Path $path -Value $text -Encoding utf8NoBOM
 
       - name: Build Tauri app (NSIS)
@@ -77,11 +78,13 @@ jobs:
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
           Copy-Item 'rust/target/release/station-scheme.exe' (Join-Path $dist 'station-scheme-windows-x64.exe') -Force
+          Copy-Item 'rust/target/release/station-scheme-mcp.exe' (Join-Path $dist 'station-scheme-mcp-windows-x64.exe') -Force
 
           $portable = Join-Path $dist 'StationScheme-portable-windows-x64'
           New-Item -ItemType Directory -Path $portable -Force | Out-Null
           Copy-Item 'rust/src-tauri/target/release/station-scheme-desktop.exe' (Join-Path $portable 'station-scheme-desktop.exe') -Force
           Copy-Item 'rust/target/release/station-scheme.exe' (Join-Path $portable 'station-scheme.exe') -Force
+          Copy-Item 'rust/target/release/station-scheme-mcp.exe' (Join-Path $portable 'station-scheme-mcp.exe') -Force
 
           $staticDst = Join-Path $portable 'static'
           New-Item -ItemType Directory -Path $staticDst -Force | Out-Null
@@ -174,11 +177,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp rust/target/release/station-scheme dist/station-scheme-linux-x64
+          cp rust/target/release/station-scheme-mcp dist/station-scheme-mcp-linux-x64
 
           portable=dist/StationScheme-portable-linux-x64
           mkdir -p "$portable/static" "$portable/templates" "$portable/railway"
           cp rust/src-tauri/target/release/station-scheme-desktop "$portable/station-scheme-desktop"
           cp rust/target/release/station-scheme "$portable/station-scheme"
+          cp rust/target/release/station-scheme-mcp "$portable/station-scheme-mcp"
           cp -r static/. "$portable/static/"
           cp -r templates/. "$portable/templates/"
           cp -r railway/arduino_libs "$portable/railway/arduino_libs"
@@ -263,6 +268,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp rust/target/release/station-scheme dist/station-scheme-fedora-x64
+          cp rust/target/release/station-scheme-mcp dist/station-scheme-mcp-fedora-x64
 
           found=0
           for f in rust/src-tauri/target/release/bundle/rpm/*.rpm; do
