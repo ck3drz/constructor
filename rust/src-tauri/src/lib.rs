@@ -141,13 +141,71 @@ fn mcp_exe(resource_dir: Option<&Path>) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
+/// Каталог рядом с программой доступен на запись (портативный режим).
+/// В AppImage и системных установках (`/usr/bin` и т. п.) он только для чтения.
+fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".station-write-test-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Каталог данных пользователя для случаев, когда рядом с программой писать
+/// нельзя (AppImage, .deb в `/usr/bin`, read-only носитель).
+fn user_data_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA")
+            .filter(|value| !value.is_empty())
+            .map(|dir| PathBuf::from(dir).join("StationScheme"));
+    }
+    if cfg!(target_os = "macos") {
+        return std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|dir| {
+                PathBuf::from(dir)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("StationScheme")
+            });
+    }
+    if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir).join("station-scheme"));
+    }
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(|dir| {
+            PathBuf::from(dir)
+                .join(".local")
+                .join("share")
+                .join("station-scheme")
+        })
+}
+
 fn default_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("STATION_DATA_DIR") {
-        return PathBuf::from(dir);
+        let dir = dir.trim();
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            return dir.to_path_buf();
+            if dir_is_writable(dir) {
+                return dir.to_path_buf();
+            }
+        }
+    }
+    if let Some(dir) = user_data_dir() {
+        if std::fs::create_dir_all(&dir).is_ok() && dir_is_writable(&dir) {
+            return dir;
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
