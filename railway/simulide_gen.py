@@ -311,7 +311,7 @@ def _component_svg(itemtype, attrs):
 def _build_plan(scheme, sw_mode, sw_pin, signal_mode="auto"):
     normalized = normalize_scheme(scheme)
     try:
-        plan = arduino_gen.plan_station(normalized, sw_mode=sw_mode,
+        plan = arduino_gen.plan_station(normalized, sw_mode=sw_mode, servo_mode="arduino",
                                         sw_pin=sw_pin,
                                         signal_mode=signal_mode)
     except arduino_gen.ArduinoGenError as error:

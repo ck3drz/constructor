@@ -62,6 +62,86 @@ pub const I2C_PINS: [i32; 2] = [18, 19];
 pub const PCF_BASE_ADDRESS: i64 = 0x20;
 pub const MAX_PCF_MODULES: i64 = 8;
 
+/// Кодировка канала PCA9685 в поле pin: 64 + номер канала (0..63)
+pub const PCA_PIN_BASE: i32 = 64;
+/// Максимум каналов PCA9685 (4 модуля по 16 каналов, адреса 0x40..0x43)
+pub const MAX_PCA_CHANNELS: usize = 64;
+pub const MAX_PCA_MODULES: usize = 4;
+pub const PCA_BASE_ADDRESS: i64 = 0x40;
+/// Максимум плат в многоплатном режиме
+pub const MAX_BOARDS: usize = 8;
+
+/// Профиль платы Arduino: допустимые пины, пулы и I2C
+pub struct BoardProfile {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub max_pin: i32,
+    pub reserved: &'static [i32],
+    pub servo_pins: &'static [i32],
+    pub switch_pins: &'static [i32],
+    pub signal_pins: &'static [i32],
+    pub i2c: [i32; 2],
+}
+
+pub const MEGA_SERVO_PINS: [i32; 48] = [
+    9, 10, 11, 12, 2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19,
+    22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+    38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53,
+];
+pub const MEGA_SWITCH_PINS: [i32; 44] = [
+    5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19,
+    22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+    38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53,
+];
+pub const MEGA_SIGNAL_PINS: [i32; 49] = [
+    2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19, 5, 9, 10, 11, 12,
+    22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+    38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53,
+];
+
+/// Выбирает плату: `auto` — Uno, если скетч помещается в ОЗУ, иначе Mega.
+pub fn resolve_board(board: &str, scheme: &Value) -> Result<String, String> {
+    if board == "auto" {
+        let switches = collect_switches(scheme).len();
+        let signals = collect_signals(scheme).len();
+        let ram = 400 + switches * 33 + signals * 80;
+        return Ok(if ram > 1600 {
+            "mega".to_string()
+        } else {
+            "uno".to_string()
+        });
+    }
+    board_profile(board)?;
+    Ok(board.to_string())
+}
+
+/// Профиль платы по идентификатору: `uno` (Nano/Uno) или `mega` (Mega 2560).
+pub fn board_profile(name: &str) -> Result<BoardProfile, String> {
+    match name {
+        "uno" => Ok(BoardProfile {
+            id: "uno",
+            label: "Arduino Nano/Uno",
+            max_pin: MAX_PIN,
+            reserved: &RESERVED_PINS,
+            servo_pins: &DEFAULT_SERVO_PINS,
+            switch_pins: &DEFAULT_SWITCH_PINS,
+            signal_pins: &DEFAULT_SIGNAL_PINS,
+            i2c: I2C_PINS,
+        }),
+        "mega" => Ok(BoardProfile {
+            id: "mega",
+            label: "Arduino Mega 2560",
+            max_pin: 53,
+            reserved: &RESERVED_PINS,
+            servo_pins: &MEGA_SERVO_PINS,
+            switch_pins: &MEGA_SWITCH_PINS,
+            signal_pins: &MEGA_SIGNAL_PINS,
+            i2c: [20, 21],
+        }),
+        other => Err(format!("Неизвестная плата: {}", other)),
+    }
+}
+
 /// Python-подобная истинность значения JSON.
 pub fn py_truthy(value: Option<&Value>) -> bool {
     match value {
@@ -139,17 +219,17 @@ fn pin_number(value: Option<&Value>) -> i32 {
     }
 }
 
-fn validate_pin(pin: i32, label: &str) -> Result<i32, String> {
-    if RESERVED_PINS.contains(&pin) {
+fn validate_pin(profile: &BoardProfile, pin: i32, label: &str) -> Result<i32, String> {
+    if profile.reserved.contains(&pin) {
         return Err(format!(
             "Пин {} ({}) зарезервирован: занят Serial или встроенным светодиодом",
             pin, label
         ));
     }
-    if !(2..=MAX_PIN).contains(&pin) {
+    if !(2..=profile.max_pin).contains(&pin) {
         return Err(format!(
             "Пин {} ({}) вне допустимого диапазона 2..{}",
-            pin, label, MAX_PIN
+            pin, label, profile.max_pin
         ));
     }
     Ok(pin)
@@ -224,10 +304,13 @@ pub fn plan_signals(
     scheme: &Value,
     used_pins: &HashSet<i32>,
     signal_mode: &str,
+    board: &str,
+    i2c_reserved: bool,
 ) -> Result<Value, String> {
     if !matches!(signal_mode, "auto" | "arduino" | "pcf" | "off") {
         return Err(format!("Неизвестный режим светофоров: {}", signal_mode));
     }
+    let profile = board_profile(board)?;
     let signals = collect_signals(scheme);
     if signals.is_empty() || signal_mode == "off" {
         return Ok(json!({"signals": [], "pcfModules": [], "warnings": []}));
@@ -288,10 +371,15 @@ pub fn plan_signals(
         .iter()
         .map(|s| s.get("lampCount").and_then(Value::as_i64).unwrap_or(0))
         .sum();
-    let free: Vec<i32> = DEFAULT_SIGNAL_PINS
+    let free: Vec<i32> = profile
+        .signal_pins
         .iter()
         .copied()
-        .filter(|p| !used_pins.contains(p) && !RESERVED_PINS.contains(p))
+        .filter(|p| {
+            !used_pins.contains(p)
+                && !profile.reserved.contains(p)
+                && !(i2c_reserved && profile.i2c.contains(p))
+        })
         .collect();
     let use_pcf = signal_mode == "pcf"
         || (signal_mode != "arduino" && total as usize > free.len());
@@ -306,11 +394,11 @@ pub fn plan_signals(
     let mut pcf_modules: Vec<Value> = Vec::new();
     let mut result: Vec<Value> = Vec::new();
     if use_pcf {
-        if used_pins.iter().any(|p| I2C_PINS.contains(p)) {
-            return Err(
-                "Для PCF8574 нужны свободные I2C-пины A4/A5 (18,19), но они заняты стрелками/переключателями"
-                    .to_string(),
-            );
+        if used_pins.iter().any(|p| profile.i2c.contains(p)) {
+            return Err(format!(
+                "Для PCF8574 нужны свободные I2C-пины платы ({},{}), но они заняты стрелками/переключателями",
+                profile.i2c[0], profile.i2c[1]
+            ));
         }
         let modules_needed = (total + 7) / 8;
         if modules_needed > MAX_PCF_MODULES {
@@ -358,7 +446,7 @@ pub fn plan_signals(
             for lamp in 0..lamp_count {
                 let pin = free[cursor];
                 cursor += 1;
-                validate_pin(pin, &format!("огонь {} светофора {}", lamp, label))?;
+                validate_pin(&profile, pin, &format!("огонь {} светофора {}", lamp, label))?;
                 lamps.push(json!({
                     "lamp": lamp,
                     "mode": "arduino",
@@ -397,18 +485,18 @@ const SIGNAL_I2C: &str = "I2C";
 /// Сначала перебирается пул переключателей, затем все допустимые пины
 /// Arduino. Возвращает `None`, если свободных пинов нет — вызывающий
 /// код добавляет предупреждение вместо ошибки.
-fn pick_control_pin(used: &HashSet<i32>, allow_i2c: bool) -> Option<i32> {
-    let mut candidates: Vec<i32> = DEFAULT_SWITCH_PINS.to_vec();
-    for candidate in 2..=MAX_PIN {
-        if !DEFAULT_SWITCH_PINS.contains(&candidate) {
+fn pick_control_pin(profile: &BoardProfile, used: &HashSet<i32>, allow_i2c: bool) -> Option<i32> {
+    let mut candidates: Vec<i32> = profile.switch_pins.to_vec();
+    for candidate in 2..=profile.max_pin {
+        if !profile.switch_pins.contains(&candidate) {
             candidates.push(candidate);
         }
     }
     for candidate in candidates {
-        if RESERVED_PINS.contains(&candidate) || used.contains(&candidate) {
+        if profile.reserved.contains(&candidate) || used.contains(&candidate) {
             continue;
         }
-        if !allow_i2c && I2C_PINS.contains(&candidate) {
+        if !allow_i2c && profile.i2c.contains(&candidate) {
             continue;
         }
         return Some(candidate);
@@ -440,6 +528,8 @@ fn py_repr_str(text: &str) -> String {
 /// сигнала (например, INPUT переключателя и OUTPUT светодиода/сервопривода),
 /// а также несколько однотипных устройств.
 fn validate_plan_pins(plan: &Value) -> Result<(), String> {
+    let board = plan.get("board").and_then(Value::as_str).unwrap_or("uno");
+    let profile = board_profile(board)?;
     let mut usage: BTreeMap<i32, Vec<(&'static str, String)>> = BTreeMap::new();
 
     let mut add = |pin: i32, direction: &'static str, device: String| {
@@ -453,8 +543,12 @@ fn validate_plan_pins(plan: &Value) -> Result<(), String> {
         } else {
             number
         };
+        let servo_pin = iv(arrow, "servoPin") as i32;
+        if servo_pin >= PCA_PIN_BASE {
+            continue;
+        }
         add(
-            iv(arrow, "servoPin") as i32,
+            servo_pin,
             SIGNAL_OUTPUT,
             format!("сервопривод стрелки {}", number),
         );
@@ -482,13 +576,20 @@ fn validate_plan_pins(plan: &Value) -> Result<(), String> {
         }
     }
     if !arr(plan, "pcfModules").is_empty() {
-        add(18, SIGNAL_I2C, "I2C SDA (PCF8574)".to_string());
-        add(19, SIGNAL_I2C, "I2C SCL (PCF8574)".to_string());
+        add(profile.i2c[0], SIGNAL_I2C, "I2C SDA (PCF8574)".to_string());
+        add(profile.i2c[1], SIGNAL_I2C, "I2C SCL (PCF8574)".to_string());
+    }
+    if !arr(plan, "pcaModules").is_empty() {
+        add(profile.i2c[0], SIGNAL_I2C, "I2C SDA (PCA9685)".to_string());
+        add(profile.i2c[1], SIGNAL_I2C, "I2C SCL (PCA9685)".to_string());
     }
 
     for (pin, items) in usage {
-        validate_pin(pin, "назначение пина")?;
+        validate_pin(&profile, pin, "назначение пина")?;
         if items.len() <= 1 {
+            continue;
+        }
+        if items.iter().all(|(direction, _)| *direction == SIGNAL_I2C) {
             continue;
         }
         let has_input = items.iter().any(|(direction, _)| *direction == SIGNAL_INPUT);
@@ -524,12 +625,36 @@ pub fn plan_station(
     signal_mode: &str,
     allow_empty: bool,
 ) -> Result<Value, String> {
+    plan_station_opts(scheme, sw_mode, sw_pin, signal_mode, allow_empty, "uno", "auto")
+}
+
+/// Полный план генерации с выбором платы и режима сервоприводов.
+pub fn plan_station_opts(
+    scheme: &Value,
+    sw_mode: &str,
+    sw_pin: Option<i32>,
+    signal_mode: &str,
+    allow_empty: bool,
+    board: &str,
+    servo_mode: &str,
+) -> Result<Value, String> {
     if !matches!(sw_mode, "toggle" | "per-arrow") {
         return Err(format!("Неизвестный режим переключателей: {}", sw_mode));
+    }
+    if !matches!(servo_mode, "auto" | "arduino" | "pca9685") {
+        return Err(format!("Неизвестный режим сервоприводов: {}", servo_mode));
     }
 
     let scheme = normalize_scheme(scheme);
     let switches = collect_switches(&scheme);
+    let board_resolved = if board == "auto" {
+        resolve_board(board, &scheme)?
+    } else {
+        board_profile(board)?;
+        board.to_string()
+    };
+    let board = board_resolved.as_str();
+    let profile = board_profile(board)?;
     if switches.is_empty() && !allow_empty {
         return Err(
             "В схеме нет стрелок — Arduino-скетч станции генерировать не из чего".to_string(),
@@ -544,6 +669,16 @@ pub fn plan_station(
     }
 
     let mut warnings: Vec<String> = Vec::new();
+    if board == "uno" {
+        let sig_count = collect_signals(&scheme).len();
+        let ram = 400 + switches.len() * 33 + sig_count * 80;
+        if ram > 1600 {
+            warnings.push(format!(
+                "Оценка ОЗУ Arduino Nano/Uno: {} байт — скетч может не поместиться; выберите плату Mega или несколько плат",
+                ram
+            ));
+        }
+    }
     let numbers: Vec<String> = switches
         .iter()
         .map(|sw| field_py_str(sw, "number", "").trim().to_string())
@@ -580,17 +715,44 @@ pub fn plan_station(
     // Явные пины: проверяем и резервируем до автоматического распределения
     let mut used: HashSet<i32> = HashSet::new();
     let mut explicit_servo: HashMap<usize, i32> = HashMap::new();
+    let mut used_pca: HashSet<i32> = HashSet::new();
     for (index, sw) in switches.iter().enumerate() {
         let servo_raw = pin_number(sw.get("servoPin"));
         if servo_raw != 0 {
-            validate_pin(
-                servo_raw,
-                &format!("сервопривод стрелки {}", disp_number(&numbers, index)),
-            )?;
-            if used.contains(&servo_raw) {
-                return Err(format!("Пин {} занят несколькими устройствами", servo_raw));
+            if servo_raw >= PCA_PIN_BASE {
+                let channel = servo_raw - PCA_PIN_BASE;
+                if servo_mode == "arduino" {
+                    return Err(format!(
+                        "Стрелка {}: задан канал PCA9685 ({}), но выбран режим servo_mode=arduino",
+                        disp_number(&numbers, index),
+                        channel
+                    ));
+                }
+                if !(0..MAX_PCA_CHANNELS as i32).contains(&channel) {
+                    return Err(format!(
+                        "Канал PCA9685 {} вне диапазона 0..{}",
+                        channel,
+                        MAX_PCA_CHANNELS - 1
+                    ));
+                }
+                if used_pca.contains(&servo_raw) {
+                    return Err(format!(
+                        "Канал PCA9685 {} занят несколькими устройствами",
+                        channel
+                    ));
+                }
+                used_pca.insert(servo_raw);
+            } else {
+                validate_pin(
+                    &profile,
+                    servo_raw,
+                    &format!("сервопривод стрелки {}", disp_number(&numbers, index)),
+                )?;
+                if used.contains(&servo_raw) {
+                    return Err(format!("Пин {} занят несколькими устройствами", servo_raw));
+                }
+                used.insert(servo_raw);
             }
-            used.insert(servo_raw);
             explicit_servo.insert(index, servo_raw);
         }
     }
@@ -679,7 +841,7 @@ pub fn plan_station(
                 ));
             }
             let pin = unique[0];
-            validate_pin(pin, &format!("переключатель стрелки {}", nums[0]))?;
+            validate_pin(&profile, pin, &format!("переключатель стрелки {}", nums[0]))?;
             if used.contains(&pin) {
                 return Err(format!("Пин {} занят несколькими устройствами", pin));
             }
@@ -706,7 +868,7 @@ pub fn plan_station(
     let mut common_sw_pin: Option<i32> = None;
     if sw_mode == "toggle" {
         let pin = sw_pin.unwrap_or(DEFAULT_SW_PIN);
-        validate_pin(pin, "общий переключатель")?;
+        validate_pin(&profile, pin, "общий переключатель")?;
         if used.contains(&pin) {
             return Err(format!(
                 "Пин {} общего переключателя уже занят сервоприводом",
@@ -718,34 +880,68 @@ pub fn plan_station(
     }
 
     let has_signals = !collect_signals(&scheme).is_empty() && signal_mode != "off";
-    // В режимах auto/pcf пины A4/A5 (18,19) могут понадобиться для I2C:
-    // не занимаем их автоматическим переключателем стрелок.
-    let avoid_i2c = has_signals && matches!(signal_mode, "auto" | "pcf");
+    // I2C-пины платы могут понадобиться для PCF8574 (огни) и PCA9685
+    // (сервоприводы): не занимаем их автоматическим распределением.
+    let avoid_i2c = (has_signals && matches!(signal_mode, "auto" | "pcf"))
+        || matches!(servo_mode, "auto" | "pca9685");
 
+    let direct_pool: Vec<i32> = match servo_mode {
+        "pca9685" => Vec::new(),
+        "arduino" => profile.servo_pins.to_vec(),
+        _ => profile
+            .servo_pins
+            .iter()
+            .copied()
+            .filter(|p| !profile.i2c.contains(p))
+            .collect(),
+    };
+
+    let mut pca_cursor: usize = 0;
     let mut arrows: Vec<Value> = Vec::new();
     for (index, sw) in switches.iter().enumerate() {
         let mut servo_pin = explicit_servo.get(&index).copied();
         if servo_pin.is_none() {
-            for candidate in DEFAULT_SERVO_PINS {
-                if !used.contains(&candidate) {
-                    servo_pin = Some(candidate);
-                    used.insert(candidate);
+            for candidate in &direct_pool {
+                if !used.contains(candidate) {
+                    servo_pin = Some(*candidate);
+                    used.insert(*candidate);
                     break;
                 }
             }
         }
-        let servo_pin = servo_pin.ok_or_else(|| {
-            format!(
-                "Не хватило свободных пинов для сервоприводов (стрелок {})",
-                switches.len()
-            )
-        })?;
+        let servo_pin = match servo_pin {
+            Some(pin) => pin,
+            None => {
+                if servo_mode == "arduino" {
+                    return Err(format!(
+                        "Не хватило свободных пинов для сервоприводов (стрелок {})",
+                        switches.len()
+                    ));
+                }
+                while pca_cursor < MAX_PCA_CHANNELS
+                    && used_pca.contains(&(PCA_PIN_BASE + pca_cursor as i32))
+                {
+                    pca_cursor += 1;
+                }
+                if pca_cursor >= MAX_PCA_CHANNELS {
+                    return Err(format!(
+                        "Не хватило каналов PCA9685 (максимум {}) для сервоприводов (стрелок {})",
+                        MAX_PCA_CHANNELS,
+                        switches.len()
+                    ));
+                }
+                let pin = PCA_PIN_BASE + pca_cursor as i32;
+                used_pca.insert(pin);
+                pca_cursor += 1;
+                pin
+            }
+        };
 
         let mut arrow_sw_pin: Option<i32> = None;
         if sw_mode == "per-arrow" {
             let gi = arrow_group[&index];
             if groups[gi].pin.is_none() {
-                let picked = pick_control_pin(&used, !avoid_i2c);
+                let picked = pick_control_pin(&profile, &used, !avoid_i2c);
                 if let Some(pin) = picked {
                     used.insert(pin);
                     groups[gi].pin = Some(pin);
@@ -760,6 +956,7 @@ pub fn plan_station(
             "number": disp_number(&numbers, index),
             "pair": pairs[index],
             "servoPin": servo_pin,
+            "pca": servo_pin >= PCA_PIN_BASE,
             "swPin": arrow_sw_pin,
             "strAngle": clamp_angle(sw.get("strAngle"), DEFAULT_STR_POS),
             "trnAngle": clamp_angle(sw.get("trnAngle"), DEFAULT_TRN_POS),
@@ -767,6 +964,27 @@ pub fn plan_station(
             "eepromTrn": (index as i64) * EEPROM_STRIDE + 2,
             "eepromState": (index as i64) * EEPROM_STRIDE + 3,
         }));
+    }
+
+    let mut pca_pins: Vec<i32> = arrows
+        .iter()
+        .map(|a| iv(a, "servoPin") as i32)
+        .filter(|p| *p >= PCA_PIN_BASE)
+        .collect();
+    pca_pins.sort_unstable();
+    pca_pins.dedup();
+    let mut pca_modules: Vec<Value> = Vec::new();
+    if let Some(max_pin) = pca_pins.last().copied() {
+        let modules_count = ((max_pin - PCA_PIN_BASE) / 16 + 1) as usize;
+        if modules_count > MAX_PCA_MODULES {
+            return Err(format!(
+                "Для сервоприводов не хватает модулей PCA9685 (максимум {} по 16 каналов)",
+                MAX_PCA_MODULES
+            ));
+        }
+        pca_modules = (0..modules_count)
+            .map(|i| json!({"index": i, "address": PCA_BASE_ADDRESS + i as i64}))
+            .collect();
     }
 
     if sw_mode == "per-arrow" {
@@ -791,7 +1009,13 @@ pub fn plan_station(
         }
     }
 
-    let signal_plan = plan_signals(&scheme, &used, signal_mode)?;
+    let signal_plan = plan_signals(
+        &scheme,
+        &used,
+        signal_mode,
+        board,
+        !pca_modules.is_empty(),
+    )?;
     let mut signals: Vec<Value> = signal_plan
         .get("signals")
         .and_then(Value::as_array)
@@ -818,15 +1042,19 @@ pub fn plan_station(
             }
         }
     }
-    if !pcf_modules.is_empty() {
-        used_after.insert(18);
-        used_after.insert(19);
+    if !pcf_modules.is_empty() || !pca_modules.is_empty() {
+        used_after.insert(profile.i2c[0]);
+        used_after.insert(profile.i2c[1]);
     }
     let mut missing_signal_labels: Vec<String> = Vec::new();
     let mut signal_toggles: Vec<Value> = Vec::new();
     for signal in signals.iter_mut() {
         let label = field_py_str(signal, "label", "");
-        let pin = pick_control_pin(&used_after, pcf_modules.is_empty());
+        let pin = pick_control_pin(
+            &profile,
+            &used_after,
+            pcf_modules.is_empty() && pca_modules.is_empty(),
+        );
         let Some(pin) = pin else {
             if let Some(obj) = signal.as_object_mut() {
                 obj.insert("swPin".into(), Value::Null);
@@ -950,8 +1178,11 @@ pub fn plan_station(
         "swMode": sw_mode,
         "swPin": common_sw_pin,
         "signalMode": signal_mode,
+        "board": board,
+        "servoMode": servo_mode,
         "signals": signals,
         "pcfModules": pcf_modules,
+        "pcaModules": pca_modules,
         "arrows": arrows,
         "toggles": toggles,
         "warnings": warnings,
@@ -1274,10 +1505,40 @@ pub fn build_sketch(
     sw_pin: Option<i32>,
     signal_mode: &str,
 ) -> Result<String, String> {
-    let plan = plan_station(scheme, sw_mode, sw_pin, signal_mode, false)?;
+    build_sketch_opts(scheme, sw_mode, sw_pin, signal_mode, "uno", "auto", None)
+}
+
+/// Полная сборка текста скетча с выбором платы, режима сервоприводов и
+/// подписью номера платы для многоплатного режима.
+pub fn build_sketch_opts(
+    scheme: &Value,
+    sw_mode: &str,
+    sw_pin: Option<i32>,
+    signal_mode: &str,
+    board: &str,
+    servo_mode: &str,
+    board_label: Option<(usize, usize)>,
+) -> Result<String, String> {
+    let plan = plan_station_opts(
+        scheme,
+        sw_mode,
+        sw_pin,
+        signal_mode,
+        false,
+        board,
+        servo_mode,
+    )?;
+    let board_owned = plan
+        .get("board")
+        .and_then(Value::as_str)
+        .unwrap_or(board)
+        .to_string();
+    let board = board_owned.as_str();
+    let profile = board_profile(board)?;
     let arrows = arr(&plan, "arrows");
     let signals = arr(&plan, "signals");
     let pcf_modules = arr(&plan, "pcfModules");
+    let pca_modules = arr(&plan, "pcaModules");
     let count = arrows.len();
     let title = scheme
         .get("meta")
@@ -1295,6 +1556,14 @@ pub fn build_sketch(
     ));
     lines.push(" * Совместим с ArduinoStationBase.ino и stationLib.h/.cpp".to_string());
     lines.push(" * из проекта stationProgrammer (протокол программатора DEBUG).".to_string());
+    if board != "uno" {
+        lines.push(format!(" * Плата: {}", profile.label));
+    }
+    if let Some((idx, total)) = board_label {
+        if total > 1 {
+            lines.push(format!(" * Плата {} из {}", idx, total));
+        }
+    }
     if !signals.is_empty() {
         lines.push(format!(
             " * Стрелок: {}, светофоров: {} ({})",
@@ -1308,6 +1577,12 @@ pub fn build_sketch(
         ));
     } else {
         lines.push(format!(" * Стрелок: {}", count));
+    }
+    if !pca_modules.is_empty() {
+        lines.push(format!(
+            " * Сервоприводы: PCA9685, модулей: {} (виртуальный пин = 64 + канал)",
+            pca_modules.len()
+        ));
     }
     lines.push(" *".to_string());
     lines.push(" * Первичная инициализация: задайте KEY = INIT_KEY (350), прошейте".to_string());
@@ -1327,6 +1602,9 @@ pub fn build_sketch(
             lines.push("#include <Adafruit_PCF8574.h>".to_string());
         }
     }
+    if !pca_modules.is_empty() && pcf_modules.is_empty() {
+        lines.push("#include <Wire.h>".to_string());
+    }
     lines.push(String::new());
     lines.push("// Режимы работы станции".to_string());
     lines.push("#define STATION 1".to_string());
@@ -1341,6 +1619,12 @@ pub fn build_sketch(
     lines.push(String::new());
     lines.push(format!("#define ST_MSG \"{}\"", ST_MSG));
     lines.push(String::new());
+    if !pca_modules.is_empty() {
+        lines.push(
+            "// PCA9685: виртуальный пин сервопривода = 64 + канал (модуль = канал / 16, адрес 0x40 + модуль)"
+                .to_string(),
+        );
+    }
     lines.push("// Пины сервоприводов и переключателей (по схеме)".to_string());
     lines.extend(pin_lines(&plan));
     lines.push(String::new());
@@ -1355,7 +1639,14 @@ pub fn build_sketch(
         lines.push("#define LAMP_LUNAR 3".to_string());
         lines.push(String::new());
         if !pcf_modules.is_empty() {
-            lines.push("// PCF8574: I2C-шина A4/A5 (пины 18/19)".to_string());
+            if board == "uno" {
+                lines.push("// PCF8574: I2C-шина A4/A5 (пины 18/19)".to_string());
+            } else {
+                lines.push(format!(
+                    "// PCF8574: I2C-шина (пины {}/{})",
+                    profile.i2c[0], profile.i2c[1]
+                ));
+            }
         } else {
             lines.push("// Пины огней светофоров (Arduino)".to_string());
             lines.extend(signal_pin_lines(signals));
@@ -1402,7 +1693,7 @@ pub fn build_sketch(
         lines.extend(signal_objects(signals));
         lines.push(String::new());
     }
-    lines.push("int assocArray[40];".to_string());
+    lines.push("int8_t assocArray[128];".to_string());
     lines.push(String::new());
     lines.push("void send(const arrowInf* sheet);".to_string());
     lines.push("bool receive(arrowInf* sheet);".to_string());
@@ -1529,13 +1820,13 @@ pub fn build_sketch(
     lines.push(String::new());
     lines.push(String::new());
     lines.push("void makeAssocArray() {".to_string());
-    lines.push("    for (int i = 0; i < 40; i++) {".to_string());
+    lines.push("    for (int i = 0; i < 128; i++) {".to_string());
     lines.push("        assocArray[i] = -1;".to_string());
     lines.push("    }".to_string());
     lines.push(String::new());
     lines.push("    for (int i = 0; i < ARR_COUNT; i++) {".to_string());
     lines.push("        int pin = arrs[i].pin;".to_string());
-    lines.push("        if (pin >= 0 && pin < 40) {".to_string());
+    lines.push("        if (pin >= 0 && pin < 128) {".to_string());
     lines.push("            assocArray[pin] = i;".to_string());
     lines.push("        }".to_string());
     lines.push("    }".to_string());
@@ -1583,7 +1874,7 @@ pub fn build_sketch(
     lines.push("    String action = cmd.substring(indexOfSemiColon + 1, actionColon);".to_string());
     lines.push("    int value = cmd.substring(actionColon + 1, indexOfPoint).toInt();".to_string());
     lines.push(String::new());
-    lines.push("    if (pin < 0 || pin >= 40) {".to_string());
+    lines.push("    if (pin < 0 || pin >= 128) {".to_string());
     lines.push("        return;".to_string());
     lines.push("    }".to_string());
     lines.push(String::new());
@@ -1629,7 +1920,58 @@ pub fn generate(
     sw_pin: Option<i32>,
     signal_mode: &str,
 ) -> Result<Value, String> {
-    let plan = plan_station(scheme, sw_mode, sw_pin, signal_mode, false)?;
+    generate_opts(scheme, sw_mode, sw_pin, signal_mode, "uno", "auto", 1)
+}
+
+fn split_even(items: &[Value], parts: usize) -> Vec<Vec<Value>> {
+    let q = items.len() / parts;
+    let r = items.len() % parts;
+    let mut out = Vec::with_capacity(parts);
+    let mut pos = 0usize;
+    for i in 0..parts {
+        let size = q + if i < r { 1 } else { 0 };
+        out.push(items[pos..pos + size].to_vec());
+        pos += size;
+    }
+    out
+}
+
+fn subset_scheme(scheme: &Value, switch_list: &[Value], signal_list: &[Value]) -> Value {
+    let mut out = scheme.clone();
+    let mut elements: Vec<Value> = Vec::new();
+    if let Some(items) = scheme.get("elements").and_then(Value::as_array) {
+        for el in items {
+            let kind = el.get("type").and_then(Value::as_str).unwrap_or("");
+            if kind == "switch" || kind == "signal" {
+                continue;
+            }
+            elements.push(el.clone());
+        }
+    }
+    elements.extend(switch_list.iter().cloned());
+    elements.extend(signal_list.iter().cloned());
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("elements".into(), Value::Array(elements));
+    }
+    out
+}
+
+/// Генерация с выбором платы, режима сервоприводов и числа плат.
+pub fn generate_opts(
+    scheme: &Value,
+    sw_mode: &str,
+    sw_pin: Option<i32>,
+    signal_mode: &str,
+    board: &str,
+    servo_mode: &str,
+    boards: usize,
+) -> Result<Value, String> {
+    if !matches!(servo_mode, "auto" | "arduino" | "pca9685") {
+        return Err(format!("Неизвестный режим сервоприводов: {}", servo_mode));
+    }
+    if boards < 1 || boards > MAX_BOARDS {
+        return Err(format!("Число плат должно быть от 1 до {}", MAX_BOARDS));
+    }
     let normalized = normalize_scheme(scheme);
     let title = normalized
         .get("meta")
@@ -1637,17 +1979,197 @@ pub fn generate(
         .filter(|v| py_truthy(Some(v)))
         .map(py_str)
         .unwrap_or_else(|| "station".to_string());
-    let code = build_sketch(&normalized, sw_mode, sw_pin, signal_mode)?;
+    let board_resolved = if board == "auto" {
+        if boards > 1 {
+            let sw_all = collect_switches(&normalized);
+            let sig_all = collect_signals(&normalized);
+            let sw_parts = split_even(&sw_all, boards);
+            let sig_parts = split_even(&sig_all, boards);
+            let fits = (0..boards).all(|i| {
+                let nsw = sw_parts.get(i).map(|v| v.len()).unwrap_or(0);
+                let nsig = sig_parts.get(i).map(|v| v.len()).unwrap_or(0);
+                400 + nsw * 33 + nsig * 80 <= 1600
+            });
+            if fits {
+                "uno".to_string()
+            } else {
+                "mega".to_string()
+            }
+        } else {
+            resolve_board("auto", &normalized)?
+        }
+    } else {
+        board_profile(board)?;
+        board.to_string()
+    };
+    let board = board_resolved.as_str();
+
+    if boards == 1 {
+        let plan = plan_station_opts(
+            &normalized,
+            sw_mode,
+            sw_pin,
+            signal_mode,
+            false,
+            board,
+            servo_mode,
+        )?;
+        let code = build_sketch_opts(
+            &normalized,
+            sw_mode,
+            sw_pin,
+            signal_mode,
+            board,
+            servo_mode,
+            None,
+        )?;
+        return Ok(json!({
+            "code": code,
+            "swMode": plan.get("swMode").cloned().unwrap_or(Value::Null),
+            "swPin": plan.get("swPin").cloned().unwrap_or(Value::Null),
+            "signalMode": plan.get("signalMode").cloned().unwrap_or(Value::Null),
+            "board": plan.get("board").cloned().unwrap_or(Value::Null),
+            "servoMode": plan.get("servoMode").cloned().unwrap_or(Value::Null),
+            "boards": 1,
+            "signals": plan.get("signals").cloned().unwrap_or(Value::Null),
+            "pcfModules": plan.get("pcfModules").cloned().unwrap_or(Value::Null),
+            "pcaModules": plan.get("pcaModules").cloned().unwrap_or(Value::Null),
+            "arrows": plan.get("arrows").cloned().unwrap_or(Value::Null),
+            "toggles": plan.get("toggles").cloned().unwrap_or(Value::Null),
+            "warnings": plan.get("warnings").cloned().unwrap_or(Value::Null),
+            "filename": format!("{}.ino", title),
+        }));
+    }
+
+    let switches = collect_switches(&normalized);
+    if switches.len() < boards {
+        return Err(format!(
+            "Плат {}, а стрелок в схеме только {}",
+            boards,
+            switches.len()
+        ));
+    }
+    let groups = split_even(&switches, boards);
+    let signals = collect_signals(&normalized);
+    let signal_groups = split_even(&signals, boards);
+    let mut board_plans: Vec<Value> = Vec::new();
+    let mut all_arrows: Vec<Value> = Vec::new();
+    let mut all_signals: Vec<Value> = Vec::new();
+    let mut all_toggles: Vec<Value> = Vec::new();
+    let mut all_warnings: Vec<Value> = Vec::new();
+    let mut code_parts: Vec<String> = Vec::new();
+    for (bi, group) in groups.iter().enumerate() {
+        let sig_group = signal_groups.get(bi).cloned().unwrap_or_default();
+        let sub = subset_scheme(&normalized, group, &sig_group);
+        let plan = plan_station_opts(
+            &sub,
+            sw_mode,
+            sw_pin,
+            signal_mode,
+            false,
+            board,
+            servo_mode,
+        )?;
+        let code = build_sketch_opts(
+            &sub,
+            sw_mode,
+            sw_pin,
+            signal_mode,
+            board,
+            servo_mode,
+            Some((bi + 1, boards)),
+        )?;
+        let mut arrows: Vec<Value> = plan
+            .get("arrows")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for a in arrows.iter_mut() {
+            if let Some(obj) = a.as_object_mut() {
+                obj.insert("board".into(), json!(bi + 1));
+            }
+        }
+        all_arrows.extend(arrows);
+        if let Some(sigs) = plan.get("signals").and_then(Value::as_array) {
+            for s in sigs {
+                let mut s2 = s.clone();
+                if let Some(obj) = s2.as_object_mut() {
+                    obj.insert("board".into(), json!(bi + 1));
+                }
+                all_signals.push(s2);
+            }
+        }
+        if let Some(tog) = plan.get("toggles").and_then(Value::as_array) {
+            for t in tog {
+                let mut t2 = t.clone();
+                if let Some(obj) = t2.as_object_mut() {
+                    obj.insert("board".into(), json!(bi + 1));
+                }
+                all_toggles.push(t2);
+            }
+        }
+        if let Some(ws) = plan.get("warnings").and_then(Value::as_array) {
+            for w in ws {
+                if !all_warnings.contains(w) {
+                    all_warnings.push(w.clone());
+                }
+            }
+        }
+        board_plans.push(json!({
+            "board": bi + 1,
+            "totalBoards": boards,
+            "code": code,
+            "swMode": plan.get("swMode").cloned().unwrap_or(Value::Null),
+            "swPin": plan.get("swPin").cloned().unwrap_or(Value::Null),
+            "signalMode": plan.get("signalMode").cloned().unwrap_or(Value::Null),
+            "signals": plan.get("signals").cloned().unwrap_or(Value::Null),
+            "pcfModules": plan.get("pcfModules").cloned().unwrap_or(Value::Null),
+            "pcaModules": plan.get("pcaModules").cloned().unwrap_or(Value::Null),
+            "arrows": plan.get("arrows").cloned().unwrap_or(Value::Null),
+            "toggles": plan.get("toggles").cloned().unwrap_or(Value::Null),
+            "warnings": plan.get("warnings").cloned().unwrap_or(Value::Null),
+            "filename": format!("{}-plata-{}.ino", title, bi + 1),
+        }));
+        code_parts.push(code);
+    }
+    let first = &board_plans[0];
+    let mut pca_all: Vec<Value> = Vec::new();
+    let mut pcf_all: Vec<Value> = Vec::new();
+    for bp in &board_plans {
+        let bnum = iv(bp, "board");
+        for key in ["pcaModules", "pcfModules"] {
+            let mods = bp
+                .get(key)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for mut m in mods {
+                if let Some(obj) = m.as_object_mut() {
+                    obj.insert("board".into(), json!(bnum));
+                }
+                if key == "pcaModules" {
+                    pca_all.push(m);
+                } else {
+                    pcf_all.push(m);
+                }
+            }
+        }
+    }
     Ok(json!({
-        "code": code,
-        "swMode": plan.get("swMode").cloned().unwrap_or(Value::Null),
-        "swPin": plan.get("swPin").cloned().unwrap_or(Value::Null),
-        "signalMode": plan.get("signalMode").cloned().unwrap_or(Value::Null),
-        "signals": plan.get("signals").cloned().unwrap_or(Value::Null),
-        "pcfModules": plan.get("pcfModules").cloned().unwrap_or(Value::Null),
-        "arrows": plan.get("arrows").cloned().unwrap_or(Value::Null),
-        "toggles": plan.get("toggles").cloned().unwrap_or(Value::Null),
-        "warnings": plan.get("warnings").cloned().unwrap_or(Value::Null),
+        "code": code_parts.join("\n"),
+        "swMode": first.get("swMode").cloned().unwrap_or(Value::Null),
+        "swPin": first.get("swPin").cloned().unwrap_or(Value::Null),
+        "signalMode": signal_mode,
+        "board": board,
+        "servoMode": servo_mode,
+        "boards": boards,
+        "signals": all_signals,
+        "pcfModules": pcf_all,
+        "pcaModules": pca_all,
+        "arrows": all_arrows,
+        "toggles": all_toggles,
+        "warnings": all_warnings,
+        "boardPlans": board_plans,
         "filename": format!("{}.ino", title),
     }))
 }

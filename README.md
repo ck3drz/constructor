@@ -126,7 +126,11 @@ cd target\debug
 * выбирает свободный локальный порт (переопределяется через `STATION_PORT`);
 * запускает дочерний `station-scheme.exe` и ждёт ответа `GET /health`;
 * хранит базу `schemes.db` и каталог WebView2 `webview2` рядом с
-  `station-scheme-desktop.exe` (переопределяется через `STATION_DATA_DIR`);
+  `station-scheme-desktop` в портативном режиме (если каталог доступен на
+  запись), а в AppImage и системных установках — в каталоге данных
+  пользователя: `$XDG_DATA_HOME/station-scheme` или
+  `~/.local/share/station-scheme` на Linux, `%APPDATA%\StationScheme` на
+  Windows; переопределяется через `STATION_DATA_DIR`;
 * при закрытии или аварийном завершении приложения завершает дочерний сервер
   через Windows Job Object;
 * при ошибке запуска сервера открывает страницу `static/tauri-error.html`.
@@ -596,6 +600,20 @@ Arduino-скетчем.
 каждый такт вызывается `processSignals()` → `work()` для каждого светофора.
 Высота головки светофора на схеме растёт, если линз больше трёх.
 
+Плата, сервоприводы и число плат задаются параметрами `board`, `servo_mode`,
+`boards` (в API и в окне просмотра кода):
+
+* `board`: `uno` — Arduino Nano/Uno (пины 2…19, I2C 18/19), `mega` — Arduino
+  Mega 2560 (пины 2…53, до 48 сервоприводов, I2C 20/21), `auto` — выбрать
+  `mega`, если оценки ОЗУ для Uno недостаточно (по умолчанию в интерфейсе);
+* `servo_mode`: `auto` — свободные Arduino-пины, затем каналы PCA9685 (до 4
+  модулей по 16 каналов на I2C-адресах `0x40…0x43`, виртуальный пин = `64 +
+  канал`); `arduino` — только пины платы; `pca9685` — все сервоприводы на
+  PCA9685 (библиотека `stationLib` поддерживает его через `Wire`);
+* `boards` (1…8): разбиение стрелок и светофоров на несколько плат — в ответе
+  появляется `boardPlans`, а ZIP-архив содержит `station_N/station_N.ino` для
+  каждой платы (у каждой платы свои `arrs[]`, EEPROM и общий переключатель).
+
 Режим светофоров задаётся параметром `signal_mode` (в API) / списком в окне
 просмотра кода:
 
@@ -839,8 +857,9 @@ sqlite-devel`), затем `cd rust && cargo build --release` и
   (`railway/catalog.py`, `rust/data/catalog.json`) плюс отрисовка в
   `render_svg.py`, `rust/src/render_svg.rs` и `static/js/render.js`.
 * Tauri-оболочка запускает сервер на свободном порту, хранит `schemes.db` и
-  `webview2` рядом с `station-scheme-desktop.exe` и завершает дочерний сервер
-  через Windows Job Object.
+  `webview2` рядом с `station-scheme-desktop` (если каталог доступен на
+  запись) либо в каталоге данных пользователя (AppImage, `.deb`/`.rpm` в
+  `/usr/bin`) и завершает дочерний сервер через Windows Job Object.
 * MCP-сервер (`station-scheme-mcp`) — отдельный бинарник того же крейта:
   JSON-RPC 2.0 по stdio, инструменты поверх `routes`, `reports`, `db` и
   `catalog`. HTTP-транспорт `/mcp` встроен в сервер приложения (Bearer-токен,

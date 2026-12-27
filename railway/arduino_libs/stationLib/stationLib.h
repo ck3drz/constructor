@@ -35,6 +35,12 @@ class arrow {
 
     private:
         void moveTo(uint8_t target, uint8_t targetState, uint8_t eepromValue);
+        // Подключение/запись/отключение сервопривода (Servo или PCA9685)
+        void attachMotor();
+        void writeMotor(uint8_t angle);
+        void detachMotor();
+        bool isPca() const;
+        uint8_t pcaChannel() const;
 
         Servo _motor;
         // Пин подключения сервопривода
