@@ -2,6 +2,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -360,6 +361,8 @@ impl Drop for ServerGuard {
     }
 }
 
+static NEW_WINDOW_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let data_dir = default_data_dir();
@@ -397,11 +400,37 @@ pub fn run() {
             } else {
                 WebviewUrl::App(PathBuf::from("tauri-error.html"))
             };
+            let app_handle = app.handle().clone();
+            let aux_webview_dir = webview_dir.clone();
             WebviewWindowBuilder::new(app, "main", target)
                 .title("Конструктор путевых схем")
                 .inner_size(1400.0, 900.0)
                 .min_inner_size(1024.0, 700.0)
                 .data_directory(webview_dir.clone())
+                .on_new_window(move |url, features| {
+                    let number = NEW_WINDOW_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+                    let label = format!("aux-{number}");
+                    let builder = WebviewWindowBuilder::new(
+                        &app_handle,
+                        label,
+                        WebviewUrl::External(url),
+                    )
+                    .title("Конструктор путевых схем")
+                    .inner_size(1280.0, 860.0)
+                    .min_inner_size(640.0, 480.0)
+                    .data_directory(aux_webview_dir.clone())
+                    .window_features(features)
+                    .on_document_title_changed(|window, title| {
+                        let _ = window.set_title(&title);
+                    });
+                    match builder.build() {
+                        Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+                        Err(e) => {
+                            eprintln!("Не удалось открыть новое окно: {e}");
+                            tauri::webview::NewWindowResponse::Deny
+                        }
+                    }
+                })
                 .build()?;
             Ok(())
         })

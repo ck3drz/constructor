@@ -761,15 +761,16 @@ table.matrix th.dep-number { text-align: center; min-width: 30px; }
 .dep-wrap, .dep-inspector {
   overflow-x: auto;
   max-width: 100%;
+  contain: layout paint;
+  overscroll-behavior-x: contain;
 }
 .dep-inspector { margin-bottom: 14px; }
 
 table.dep-table { width: auto; font-size: 12.5px; }
 table.dep-table th, table.dep-table td { padding: 2px 5px; }
 table.dep-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
+  position: static;
+  z-index: auto;
   text-align: center;
   white-space: nowrap;
   background: var(--panel-3);

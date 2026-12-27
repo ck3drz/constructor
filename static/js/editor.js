@@ -153,6 +153,7 @@
   };
 
   const SNAP_FALLBACK_PX = 16;
+  const WHEEL_ZOOM_RATE = 1.0022;
   let svg = null;
   let layerGrid = null;
   let layerContent = null;
@@ -1137,7 +1138,7 @@
 
   function onWheel(event) {
     event.preventDefault();
-    const factor = clamp(Math.pow(1.0015, event.deltaY), 1e-6, 1e6);
+    const factor = clamp(Math.pow(WHEEL_ZOOM_RATE, event.deltaY), 1e-6, 1e6);
     if (!wheelPending) {
       wheelPending = { clientX: event.clientX, clientY: event.clientY, factor: factor };
     } else {
@@ -2098,12 +2099,19 @@
   }
 
   function openTables() {
+    const win = window.open('about:blank', 'schemeTables_' + state.schemeId,
+      'width=1280,height=860,resizable=yes,scrollbars=yes');
+    if (!win) {
+      toast('Разрешите всплывающие окна для открытия таблиц', { type: 'warn' });
+      return;
+    }
     ensureSaved().then(function (ok) {
       if (!ok) {
-        toast('Не удалось сохранить схему — переход к таблицам отменён', { type: 'error' });
+        try { win.close(); } catch (error) { /* окно уже закрыто */ }
+        toast('Не удалось сохранить схему — открытие таблиц отменено', { type: 'error' });
         return;
       }
-      window.location.href = '/tables/' + state.schemeId;
+      win.location.href = window.location.origin + '/tables/' + state.schemeId;
     });
   }
 
@@ -2923,14 +2931,14 @@
         exportPng(2);
         break;
       case 'print': {
-        const win = window.open('', '_blank');
+        const win = window.open('about:blank', '_blank');
         ensureSaved().then(function (ok) {
           if (!ok) {
             if (win) win.close();
             toast('Не удалось сохранить схему — печать отменена', { type: 'error' });
             return;
           }
-          if (win) win.location = '/print/' + state.schemeId;
+          if (win) win.location = window.location.origin + '/print/' + state.schemeId;
           else toast('Разрешите всплывающие окна для печати', { type: 'warn' });
         });
         break;
