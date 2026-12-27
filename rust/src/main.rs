@@ -496,7 +496,31 @@ async fn api_export_arduino(
     };
     let sw_mode = q_str(&q, "sw_mode", "toggle");
     let signal_mode = q_str(&q, "signal_mode", "auto");
-    match arduino_gen::build_sketch(&record["scheme"], &sw_mode, None, &signal_mode) {
+    let board = q_str(&q, "board", "auto");
+    let servo_mode = q_str(&q, "servo_mode", "auto");
+    let boards: usize = q
+        .get("boards")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1);
+    if boards > 1 {
+        return Ok(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "Для нескольких плат скачайте ZIP-архив (/arduino.zip?boards={})",
+                boards
+            ),
+        )
+        .into_response());
+    }
+    match arduino_gen::build_sketch_opts(
+        &record["scheme"],
+        &sw_mode,
+        None,
+        &signal_mode,
+        &board,
+        &servo_mode,
+        None,
+    ) {
         Ok(code) => {
             let title = record["scheme"]["meta"]["title"].as_str().unwrap_or("station");
             let filename = if q_bool(&q, "download") { Some(format!("{title}.ino")) } else { None };
@@ -506,14 +530,45 @@ async fn api_export_arduino(
     }
 }
 
+fn payload_str(payload: &Value, q: &HashMap<String, String>, key: &str, default: &str) -> String {
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| q_str(q, key, default))
+}
+
+fn payload_usize(payload: &Value, q: &HashMap<String, String>, key: &str, default: usize) -> usize {
+    payload
+        .get(key)
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+        })
+        .map(|v| if v < 1 { default } else { v as usize })
+        .or_else(|| q.get(key).and_then(|v| v.parse::<usize>().ok()))
+        .unwrap_or(default)
+}
+
 async fn api_arduino_payload(Query(q): Query<HashMap<String, String>>, body: axum::body::Bytes) -> ApiResult {
     let payload = parse_body(&body);
     let scheme = model::normalize_scheme(&scheme_from_payload(&payload));
-    let sw_mode = payload.get("sw_mode").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| q_str(&q, "sw_mode", "toggle"));
-    let signal_mode = payload.get("signal_mode").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| q_str(&q, "signal_mode", "auto"));
+    let sw_mode = payload_str(&payload, &q, "sw_mode", "toggle");
+    let signal_mode = payload_str(&payload, &q, "signal_mode", "auto");
+    let board = payload_str(&payload, &q, "board", "auto");
+    let servo_mode = payload_str(&payload, &q, "servo_mode", "auto");
+    let boards = payload_usize(&payload, &q, "boards", 1);
     let sw_pin = payload.get("sw_pin").and_then(|v| v.as_i64()).map(|v| v as i32)
         .or_else(|| q.get("sw_pin").and_then(|v| v.parse::<i32>().ok()));
-    match arduino_gen::generate(&scheme, &sw_mode, sw_pin, &signal_mode) {
+    match arduino_gen::generate_opts(
+        &scheme,
+        &sw_mode,
+        sw_pin,
+        &signal_mode,
+        &board,
+        &servo_mode,
+        boards,
+    ) {
         Ok(result) => ok_json(result),
         Err(e) => Ok(err(StatusCode::UNPROCESSABLE_ENTITY, e).into_response()),
     }
@@ -529,7 +584,21 @@ async fn api_export_arduino_zip(
     };
     let sw_mode = q_str(&q, "sw_mode", "toggle");
     let signal_mode = q_str(&q, "signal_mode", "auto");
-    match arduino_bundle::build_bundle(&record["scheme"], &sw_mode, None, &signal_mode) {
+    let board = q_str(&q, "board", "auto");
+    let servo_mode = q_str(&q, "servo_mode", "auto");
+    let boards: usize = q
+        .get("boards")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1);
+    match arduino_bundle::build_bundle_opts(
+        &record["scheme"],
+        &sw_mode,
+        None,
+        &signal_mode,
+        &board,
+        &servo_mode,
+        boards,
+    ) {
         Ok(bundle) => {
             let title = record["scheme"]["meta"]["title"].as_str().unwrap_or("station");
             binary_response("application/zip", bundle.bytes, &format!("{title}-arduino.zip"))
@@ -541,11 +610,22 @@ async fn api_export_arduino_zip(
 async fn api_arduino_zip_payload(Query(q): Query<HashMap<String, String>>, body: axum::body::Bytes) -> ApiResult {
     let payload = parse_body(&body);
     let scheme = model::normalize_scheme(&scheme_from_payload(&payload));
-    let sw_mode = payload.get("sw_mode").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| q_str(&q, "sw_mode", "toggle"));
-    let signal_mode = payload.get("signal_mode").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| q_str(&q, "signal_mode", "auto"));
+    let sw_mode = payload_str(&payload, &q, "sw_mode", "toggle");
+    let signal_mode = payload_str(&payload, &q, "signal_mode", "auto");
+    let board = payload_str(&payload, &q, "board", "auto");
+    let servo_mode = payload_str(&payload, &q, "servo_mode", "auto");
+    let boards = payload_usize(&payload, &q, "boards", 1);
     let sw_pin = payload.get("sw_pin").and_then(|v| v.as_i64()).map(|v| v as i32)
         .or_else(|| q.get("sw_pin").and_then(|v| v.parse::<i32>().ok()));
-    match arduino_bundle::build_bundle(&scheme, &sw_mode, sw_pin, &signal_mode) {
+    match arduino_bundle::build_bundle_opts(
+        &scheme,
+        &sw_mode,
+        sw_pin,
+        &signal_mode,
+        &board,
+        &servo_mode,
+        boards,
+    ) {
         Ok(bundle) => {
             let title = scheme["meta"]["title"].as_str().unwrap_or("station");
             binary_response("application/zip", bundle.bytes, &format!("{title}-arduino.zip"))

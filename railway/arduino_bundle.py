@@ -56,26 +56,45 @@ def _slug(text):
     return (result[:48].strip("-") or "station")
 
 
-def _readme(scheme, root):
+def _readme(scheme, root, boards=1):
     meta = scheme.get("meta", {})
     title = meta.get("title") or "Станция"
     station = meta.get("station") or "—"
+    if boards > 1:
+        sketch_part = (
+            "  station_1/station_1.ino … station_%d/station_%d.ino\n"
+            "                            — отдельный скетч для каждой платы\n"
+            "  station_N/stationLib.h/.cpp — библиотека рядом со скетчем\n" % (boards, boards)
+        )
+        open_hint = (
+            "  2. Для каждой платы откройте свой station_N/station_N.ino,\n"
+            "     выберите плату и порт, соберите и прошейте.\n"
+            "  3. Подключайте программатор к каждой плате по очереди: у каждой\n"
+            "     платы своя таблица arrs[] и свой EEPROM.\n"
+        )
+    else:
+        sketch_part = (
+            "  station/station.ino       — сгенерированный скетч станции (открыть в Arduino IDE)\n"
+            "  station/stationLib.h/.cpp — библиотека управления стрелками (уже рядом со скетчем)\n"
+        )
+        open_hint = (
+            "  2. Откройте station/station.ino в Arduino IDE.\n"
+            "  3. При необходимости подключите board и порт, соберите и прошейте.\n"
+        )
     return (
         "Arduino-проект станции\n"
         "======================\n\n"
         f"Схема: {title}\n"
         f"Станция: {station}\n\n"
-        "СОСТАВ АРХИВА\n"
-        "  station/station.ino       — сгенерированный скетч станции (открыть в Arduino IDE)\n"
-        "  station/stationLib.h/.cpp — библиотека управления стрелками (уже рядом со скетчем)\n"
+        "СОСТАВ АРХИВА\n" + sketch_part +
         "  libraries/                — библиотеки для установки в Arduino IDE:\n"
         "      stationLib, LayoutSigns, Adafruit_PCF8574, Adafruit_BusIO\n\n"
         "УСТАНОВКА БИБЛИОТЕК\n"
         "  1. Скопируйте папки из libraries/ в папку libraries Arduino IDE\n"
         "     (например: Документы\\Arduino\\libraries\\) или установите их через\n"
-        "     Sketch -> Include Library -> Add .ZIP Library (по очереди каждую).\n"
-        "  2. Откройте station/station.ino в Arduino IDE.\n"
-        "  3. При необходимости подключите board и порт, соберите и прошейте.\n\n"
+        "     Sketch -> Include Library -> Add .ZIP Library (по очереди каждую).\n" +
+        open_hint +
+        "\n"
         "ПЕРВАЯ ПРОШИВКА\n"
         "  Перед первой прошивкой задайте в скетче KEY = INIT_KEY (350), чтобы\n"
         "  записать параметры стрелок arrs[] в EEPROM, затем верните KEY = 340.\n"
@@ -89,11 +108,25 @@ def _readme(scheme, root):
     )
 
 
-def build_bundle(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
+def build_bundle(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
+                 board="uno", servo_mode="auto", boards=1):
     """Возвращает ``{"bytes", "filename", "root", "files"}`` готового ZIP."""
     scheme = normalize_scheme(scheme)
-    code = arduino_gen.build_sketch(
-        scheme, sw_mode=sw_mode, sw_pin=sw_pin, signal_mode=signal_mode)
+    try:
+        boards = int(boards)
+    except (TypeError, ValueError):
+        boards = 1
+    if boards > 1:
+        generated = arduino_gen.generate(
+            scheme, sw_mode=sw_mode, sw_pin=sw_pin, signal_mode=signal_mode,
+            board=board, servo_mode=servo_mode, boards=boards)
+        board_plans = generated.get("boardPlans") or []
+        code = generated.get("code", "")
+    else:
+        code = arduino_gen.build_sketch(
+            scheme, sw_mode=sw_mode, sw_pin=sw_pin, signal_mode=signal_mode,
+            board=board, servo_mode=servo_mode)
+        board_plans = [{"board": 1, "code": code}]
     title = scheme["meta"].get("title") or "station"
     slug = _slug(title)
     root = slug + "-arduino"
@@ -109,14 +142,17 @@ def build_bundle(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
             archive.write(path, name)
             files.append(name)
 
-        add_text(root + "/README.txt", _readme(scheme, root))
-        add_text(root + "/station/station.ino", code)
-        for fname in ("stationLib.h", "stationLib.cpp"):
-            src = LIBS_DIR / "stationLib" / fname
-            if not src.exists():
-                raise FileNotFoundError(
-                    "В railway/arduino_libs/stationLib отсутствует %s" % fname)
-            add_file(src, root + "/station/" + fname)
+        add_text(root + "/README.txt", _readme(scheme, root, boards))
+        for bp in board_plans:
+            folder = "station" if boards <= 1 else "station_%d" % bp["board"]
+            ino = "station.ino" if boards <= 1 else "station_%d.ino" % bp["board"]
+            add_text(root + "/" + folder + "/" + ino, bp["code"])
+            for fname in ("stationLib.h", "stationLib.cpp"):
+                src = LIBS_DIR / "stationLib" / fname
+                if not src.exists():
+                    raise FileNotFoundError(
+                        "В railway/arduino_libs/stationLib отсутствует %s" % fname)
+                add_file(src, root + "/" + folder + "/" + fname)
         for library in LIBRARY_NAMES:
             lib_dir = LIBS_DIR / library
             if not lib_dir.exists():

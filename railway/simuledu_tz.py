@@ -121,7 +121,8 @@ def _signal_meta(elements):
 def _plan_devices(scheme, sw_mode):
     try:
         return arduino_gen.plan_station(
-            scheme, sw_mode=sw_mode, signal_mode="auto", allow_empty=True)
+            scheme, sw_mode=sw_mode, signal_mode="auto", allow_empty=True,
+            servo_mode="arduino")
     except arduino_gen.ArduinoGenError as error:
         raise SimulEduTzError(str(error)) from error
 

@@ -130,6 +130,35 @@
             <option value="off">не генерировать</option>
           </select>
         </label>
+        <label class="arduino-mode">
+          Плата:
+          <select id="arduino-board">
+            <option value="auto">авто (Uno / Mega по ОЗУ)</option>
+            <option value="uno">Arduino Nano/Uno</option>
+            <option value="mega">Arduino Mega 2560</option>
+          </select>
+        </label>
+        <label class="arduino-mode">
+          Сервоприводы:
+          <select id="arduino-servo-mode">
+            <option value="auto">авто (Arduino / PCA9685)</option>
+            <option value="arduino">только Arduino-пины</option>
+            <option value="pca9685">PCA9685 (I2C)</option>
+          </select>
+        </label>
+        <label class="arduino-mode">
+          Плат:
+          <select id="arduino-boards">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+          </select>
+        </label>
         <button id="arduino-refresh" title="Пересобрать по текущей схеме">Пересобрать</button>
         <button id="arduino-copy">Копировать</button>
         <button id="arduino-download">Скачать .ino</button>

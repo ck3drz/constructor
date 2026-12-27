@@ -1,5 +1,87 @@
 #include "stationLib.h"
 #include <EEPROM.h>
+#include <Wire.h>
+
+namespace {
+// PCA9685: до 4 модулей по 16 каналов (адреса 0x40..0x43).
+// Виртуальный пин сервопривода >= 64 означает канал PCA9685 (пин - 64).
+const uint8_t PCA_PIN_BASE = 64;
+const uint8_t PCA_MODULES = 4;
+const uint8_t PCA_BASE_ADDRESS = 0x40;
+bool pca_inited[PCA_MODULES] = {false, false, false, false};
+
+void pcaWriteReg(uint8_t address, uint8_t reg, uint8_t value) {
+    Wire.beginTransmission(address);
+    Wire.write(reg);
+    Wire.write(value);
+    Wire.endTransmission();
+}
+
+void pcaInitModule(uint8_t module) {
+    if (module >= PCA_MODULES || pca_inited[module]) return;
+    Wire.begin();
+    uint8_t address = PCA_BASE_ADDRESS + module;
+    // MODE1: SLEEP + AUTO_INCREMENT, затем PRESCALE на 50 Гц (25 МГц / 4096 / 50 - 1)
+    pcaWriteReg(address, 0x00, 0x30);
+    pcaWriteReg(address, 0xFE, 121);
+    pcaWriteReg(address, 0x00, 0x20);
+    delay(5);
+    pcaWriteReg(address, 0x00, 0xA0); // RESTART + AUTO_INCREMENT
+    pca_inited[module] = true;
+}
+
+void pcaWriteChannel(uint8_t channel, uint16_t off) {
+    uint8_t module = channel / 16;
+    if (module >= PCA_MODULES) return;
+    uint8_t ch = channel % 16;
+    pcaInitModule(module);
+    uint8_t address = PCA_BASE_ADDRESS + module;
+    Wire.beginTransmission(address);
+    Wire.write(0x06 + 4 * ch); // LEDn_ON_L
+    Wire.write(0);             // ON_L
+    Wire.write(0);             // ON_H
+    Wire.write(off & 0xFF);    // OFF_L
+    Wire.write(off >> 8);      // OFF_H
+    Wire.endTransmission();
+}
+
+uint16_t pcaAngleToOff(uint8_t angle) {
+    // Импульс 1000..2000 мкс при периоде 20 мс (4096 отсчётов): 205..410
+    return 205 + (uint16_t)(((uint32_t)angle * 205) / 180);
+}
+} // namespace
+
+bool arrow::isPca() const {
+    return _servoPin >= PCA_PIN_BASE;
+}
+
+uint8_t arrow::pcaChannel() const {
+    return _servoPin - PCA_PIN_BASE;
+}
+
+void arrow::attachMotor() {
+    if (isPca()) {
+        pcaWriteChannel(pcaChannel(), pcaAngleToOff(_angle));
+    } else {
+        _motor.attach(_servoPin);
+    }
+}
+
+void arrow::writeMotor(uint8_t angle) {
+    if (isPca()) {
+        pcaWriteChannel(pcaChannel(), pcaAngleToOff(angle));
+    } else {
+        _motor.write(angle);
+    }
+}
+
+void arrow::detachMotor() {
+    if (isPca()) {
+        pcaWriteChannel(pcaChannel(), 0);
+    } else {
+        _motor.detach();
+    }
+}
 
 /*
     params:
@@ -70,7 +152,7 @@ void arrow::switchTurning() {
 Используется для безопасного перехода в режим программирования.
 */
 void arrow::stop() {
-    _motor.detach();
+    detachMotor();
     _state = 0;
 }
 
@@ -94,7 +176,7 @@ void arrow::moveTo(uint8_t target, uint8_t targetState, uint8_t eepromValue) {
             EEPROM.update(_eeprom_address, eepromValue);
         }
         if ((uint32_t)(now - _arrivedAt) >= _switchingDelay) {
-            _motor.detach();
+            detachMotor();
             _state = 0;
             _lastSwitched = now;
         }
@@ -103,8 +185,8 @@ void arrow::moveTo(uint8_t target, uint8_t targetState, uint8_t eepromValue) {
 
     // Начало перевода: подключаем сервопривод и выставляем текущий угол
     if (_state == 0) {
-        _motor.attach(_servoPin);
-        _motor.write(_angle);
+        attachMotor();
+        writeMotor(_angle);
         // первый шаг выполняем сразу
         _lastSwitched = now - (uint32_t)_switchingFade;
     }
@@ -125,7 +207,7 @@ void arrow::moveTo(uint8_t target, uint8_t targetState, uint8_t eepromValue) {
     } else {
         _angle -= _switchingGrade;
     }
-    _motor.write(_angle);
+    writeMotor(_angle);
 
     if (_angle == target) {
         EEPROM.update(_eeprom_address, eepromValue);
@@ -133,7 +215,7 @@ void arrow::moveTo(uint8_t target, uint8_t targetState, uint8_t eepromValue) {
         _arrivedAt = now;
 
         if (_switchingDelay == 0) {
-            _motor.detach();
+            detachMotor();
             _state = 0;
         }
     }

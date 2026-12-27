@@ -317,10 +317,17 @@ def api_export_arduino(scheme_id):
     record = _current_scheme(scheme_id)
     sw_mode = request.args.get("sw_mode", "toggle")
     signal_mode = request.args.get("signal_mode", "auto")
+    board = request.args.get("board", "auto")
+    servo_mode = request.args.get("servo_mode", "auto")
     try:
-        code = arduino_gen.build_sketch(record["scheme"], sw_mode=sw_mode,
-                                        signal_mode=signal_mode)
-    except arduino_gen.ArduinoGenError as error:
+        boards = int(request.args.get("boards", "1"))
+        if boards > 1:
+            raise arduino_gen.ArduinoGenError(
+                "Для нескольких плат скачайте ZIP-архив (/arduino.zip?boards=%d)" % boards)
+        code = arduino_gen.build_sketch(
+            record["scheme"], sw_mode=sw_mode, signal_mode=signal_mode,
+            board=board, servo_mode=servo_mode)
+    except (arduino_gen.ArduinoGenError, ValueError) as error:
         return jsonify({"error": str(error)}), 422
     title = record["scheme"]["meta"].get("title") or "station"
     if request.args.get("download") in ("1", "true", "yes"):
@@ -338,9 +345,13 @@ def api_export_arduino_zip(scheme_id):
     record = _current_scheme(scheme_id)
     sw_mode = request.args.get("sw_mode", "toggle")
     signal_mode = request.args.get("signal_mode", "auto")
+    board = request.args.get("board", "auto")
+    servo_mode = request.args.get("servo_mode", "auto")
+    boards = request.args.get("boards", "1")
     try:
         bundle = arduino_bundle.build_bundle(
-            record["scheme"], sw_mode=sw_mode, signal_mode=signal_mode)
+            record["scheme"], sw_mode=sw_mode, signal_mode=signal_mode,
+            board=board, servo_mode=servo_mode, boards=boards)
     except (arduino_gen.ArduinoGenError, FileNotFoundError) as error:
         return jsonify({"error": str(error)}), 422
     title = record["scheme"]["meta"].get("title") or "station"
@@ -360,9 +371,13 @@ def api_arduino_zip_payload():
     sw_pin = payload.get("sw_pin") or request.args.get("sw_pin")
     signal_mode = (payload.get("signal_mode")
                    or request.args.get("signal_mode", "auto"))
+    board = payload.get("board") or request.args.get("board", "auto")
+    servo_mode = payload.get("servo_mode") or request.args.get("servo_mode", "auto")
+    boards = payload.get("boards") or request.args.get("boards", 1)
     try:
         bundle = arduino_bundle.build_bundle(
-            scheme, sw_mode=sw_mode, sw_pin=sw_pin, signal_mode=signal_mode)
+            scheme, sw_mode=sw_mode, sw_pin=sw_pin, signal_mode=signal_mode,
+            board=board, servo_mode=servo_mode, boards=boards)
     except (arduino_gen.ArduinoGenError, FileNotFoundError) as error:
         return jsonify({"error": str(error)}), 422
     title = scheme["meta"].get("title") or "station"
@@ -382,9 +397,13 @@ def api_arduino_payload():
     sw_pin = payload.get("sw_pin") or request.args.get("sw_pin")
     signal_mode = (payload.get("signal_mode")
                    or request.args.get("signal_mode", "auto"))
+    board = payload.get("board") or request.args.get("board", "auto")
+    servo_mode = payload.get("servo_mode") or request.args.get("servo_mode", "auto")
+    boards = payload.get("boards") or request.args.get("boards", 1)
     try:
-        result = arduino_gen.generate(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
-                                      signal_mode=signal_mode)
+        result = arduino_gen.generate(
+            scheme, sw_mode=sw_mode, sw_pin=sw_pin, signal_mode=signal_mode,
+            board=board, servo_mode=servo_mode, boards=boards)
     except arduino_gen.ArduinoGenError as error:
         return jsonify({"error": str(error)}), 422
     return jsonify(result)

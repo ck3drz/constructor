@@ -2236,6 +2236,9 @@
     swMode: 'toggle',
     swPin: 5,
     signalMode: 'auto',
+    board: 'auto',
+    servoMode: 'auto',
+    boards: 1,
     rev: -1,
   };
 
@@ -2301,6 +2304,9 @@
           scheme: state.scheme,
           sw_mode: arduinoState.swMode,
           signal_mode: arduinoState.signalMode,
+          board: arduinoState.board,
+          servo_mode: arduinoState.servoMode,
+          boards: arduinoState.boards,
         }, data || {})),
       });
       arduinoState.code = result.code || '';
@@ -2339,6 +2345,12 @@
     if (mode) mode.value = arduinoState.swMode;
     const signalMode = $('#arduino-signal-mode');
     if (signalMode) signalMode.value = arduinoState.signalMode;
+    const board = $('#arduino-board');
+    if (board) board.value = arduinoState.board;
+    const servoMode = $('#arduino-servo-mode');
+    if (servoMode) servoMode.value = arduinoState.servoMode;
+    const boards = $('#arduino-boards');
+    if (boards) boards.value = String(arduinoState.boards);
     showModal(dialog);
     await refreshArduinoPreview();
   }
@@ -2357,9 +2369,18 @@
     if (metaNode) {
       const signalCount = (data.signals || []).length;
       const pcfCount = (data.pcfModules || []).length;
+      const pcaCount = (data.pcaModules || []).length;
+      const boardsCount = data.boards || 1;
+      const boardLabel = data.board === 'mega' ? 'Mega 2560' : 'Nano/Uno';
+      const servoLabel = data.servoMode === 'pca9685'
+        ? 'PCA9685' : (data.servoMode === 'arduino' ? 'Arduino-пины' : 'авто');
       metaNode.textContent = 'Стрелок: ' + (data.arrows || []).length
         + ' · светофоров: ' + signalCount
         + (pcfCount ? ' (PCF8574 модулей: ' + pcfCount + ')' : '')
+        + (pcaCount ? ' (PCA9685 модулей: ' + pcaCount + ')' : '')
+        + ' · плата: ' + boardLabel
+        + ' · сервоприводы: ' + servoLabel
+        + (boardsCount > 1 ? ' · плат: ' + boardsCount : '')
         + ' · режим: ' + (data.swMode || arduinoState.swMode)
         + (data.swPin ? ' (SW_PIN ' + data.swPin + ')' : '')
         + ' · строк: ' + arduinoState.code.split('\n').length;
@@ -2398,6 +2419,12 @@
 
   function downloadArduinoCode() {
     if (!arduinoState.code) return;
+    const data = arduinoState.data || {};
+    if ((data.boardPlans || []).length > 1) {
+      toast('Для нескольких плат скачиваю ZIP со скетчами для каждой платы');
+      downloadArduinoZip();
+      return;
+    }
     download(new Blob([arduinoState.code], { type: 'text/plain;charset=utf-8' }),
       fileStem() + '.ino');
     toast('Arduino-скетч сохранён');
@@ -2412,6 +2439,9 @@
           scheme: state.scheme,
           sw_mode: arduinoState.swMode,
           signal_mode: arduinoState.signalMode,
+          board: arduinoState.board,
+          servo_mode: arduinoState.servoMode,
+          boards: arduinoState.boards,
         }),
       });
       if (!response.ok) {
@@ -2970,6 +3000,24 @@
       if (signalMode) signalMode.addEventListener('change', function () {
         arduinoState.signalMode = ['auto', 'arduino', 'pcf', 'off']
           .indexOf(this.value) >= 0 ? this.value : 'auto';
+        refreshArduinoPreview();
+      });
+      const board = $('#arduino-board');
+      if (board) board.addEventListener('change', function () {
+        arduinoState.board = ['auto', 'uno', 'mega']
+          .indexOf(this.value) >= 0 ? this.value : 'auto';
+        refreshArduinoPreview();
+      });
+      const servoMode = $('#arduino-servo-mode');
+      if (servoMode) servoMode.addEventListener('change', function () {
+        arduinoState.servoMode = ['auto', 'arduino', 'pca9685']
+          .indexOf(this.value) >= 0 ? this.value : 'auto';
+        refreshArduinoPreview();
+      });
+      const boards = $('#arduino-boards');
+      if (boards) boards.addEventListener('change', function () {
+        const value = parseInt(this.value, 10);
+        arduinoState.boards = (value >= 1 && value <= 8) ? value : 1;
         refreshArduinoPreview();
       });
     }

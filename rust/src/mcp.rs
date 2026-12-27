@@ -867,21 +867,46 @@ impl McpServer {
         let (scheme_id, scheme) = self.resolve_scheme(args)?;
         let sw_mode = non_empty_or(arg_str(args, "swMode"), "toggle");
         let signal_mode = non_empty_or(arg_str(args, "signalMode"), "auto");
+        let board = non_empty_or(arg_str(args, "board"), "auto");
+        let servo_mode = non_empty_or(arg_str(args, "servoMode"), "auto");
+        let boards = args
+            .get("boards")
+            .and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+            })
+            .map(|v| v as usize)
+            .unwrap_or(1);
         let sw_pin = args.get("swPin").and_then(Value::as_i64).map(|v| v as i32);
         let include_code = arg_bool(args, "includeCode", false);
-        let result =
-            arduino_gen::generate(&scheme, &sw_mode, sw_pin, &signal_mode).map_err(ToolError::Tool)?;
+        let result = arduino_gen::generate_opts(
+            &scheme,
+            &sw_mode,
+            sw_pin,
+            &signal_mode,
+            &board,
+            &servo_mode,
+            boards,
+        )
+        .map_err(ToolError::Tool)?;
         let code = result.get("code").and_then(Value::as_str).unwrap_or("");
         let mut out = Map::new();
         out.insert("schemeId".to_string(), json!(scheme_id));
         out.insert("swMode".to_string(), field(&result, "swMode"));
         out.insert("swPin".to_string(), field(&result, "swPin"));
         out.insert("signalMode".to_string(), field(&result, "signalMode"));
+        out.insert("board".to_string(), field(&result, "board"));
+        out.insert("servoMode".to_string(), field(&result, "servoMode"));
+        out.insert("boards".to_string(), field(&result, "boards"));
         out.insert("filename".to_string(), field(&result, "filename"));
         out.insert("arrows".to_string(), field(&result, "arrows"));
         out.insert("toggles".to_string(), field(&result, "toggles"));
         out.insert("signals".to_string(), field(&result, "signals"));
         out.insert("pcfModules".to_string(), field(&result, "pcfModules"));
+        out.insert("pcaModules".to_string(), field(&result, "pcaModules"));
+        if let Some(plans) = result.get("boardPlans") {
+            out.insert("boardPlans".to_string(), plans.clone());
+        }
         out.insert("warnings".to_string(), field(&result, "warnings"));
         out.insert("codeLength".to_string(), json!(code.chars().count()));
         if include_code {

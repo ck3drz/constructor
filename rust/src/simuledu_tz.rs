@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
-use crate::arduino_gen::{field_py_str, field_stripped, plan_station, py_str, py_truthy};
+use crate::arduino_gen::{field_py_str, field_stripped, py_str, py_truthy};
 use crate::catalog::{aspect_lamps, signal_lamp_kinds};
 use crate::jsonutil::{as_f64, round_num};
 use crate::model::normalize_scheme;
@@ -562,7 +562,7 @@ fn route_actions(
     actions
 }
 fn plan_devices(scheme: &Value, sw_mode: &str) -> Result<Value, String> {
-    plan_station(scheme, sw_mode, None, "auto", true)
+    crate::arduino_gen::plan_station_opts(scheme, sw_mode, None, "auto", true, "uno", "arduino")
 }
 
 /// Собирает ТЗ примитивных устройств для агента SimulEDU.

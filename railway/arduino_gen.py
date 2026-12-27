@@ -73,6 +73,57 @@ I2C_PINS = {18, 19}
 PCF_BASE_ADDRESS = 0x20
 MAX_PCF_MODULES = 8
 
+#: Кодировка канала PCA9685 в поле pin: 64 + номер канала (0..63)
+PCA_PIN_BASE = 64
+#: Максимум каналов PCA9685 (4 модуля по 16 каналов, адреса 0x40..0x43)
+MAX_PCA_CHANNELS = 64
+MAX_PCA_MODULES = 4
+PCA_BASE_ADDRESS = 0x40
+
+#: Допустимые режимы сервоприводов: авто, только Arduino-пины, PCA9685
+SERVO_MODES = ("auto", "arduino", "pca9685")
+MAX_BOARDS = 8
+
+#: Профили плат: допустимые пины, пулы и I2C
+BOARDS = {
+    "uno": {
+        "label": "Arduino Nano/Uno",
+        "max_pin": 19,
+        "reserved": (0, 1, 13),
+        "servo_pins": (9, 10, 11, 12, 2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19),
+        "switch_pins": (5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19),
+        "signal_pins": (2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19, 5, 9, 10, 11, 12),
+        "i2c": (18, 19),
+    },
+    "mega": {
+        "label": "Arduino Mega 2560",
+        "max_pin": 53,
+        "reserved": (0, 1, 13),
+        "servo_pins": (9, 10, 11, 12, 2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19)
+                      + tuple(range(22, 54)),
+        "switch_pins": (5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19)
+                       + tuple(range(22, 54)),
+        "signal_pins": (2, 3, 4, 6, 7, 8, 14, 15, 16, 17, 18, 19, 5, 9, 10, 11, 12)
+                       + tuple(range(22, 54)),
+        "i2c": (20, 21),
+    },
+}
+
+
+def _board_profile(board="uno"):
+    if board not in BOARDS:
+        raise ArduinoGenError("Неизвестная плата: %s" % board)
+    return BOARDS[board]
+
+
+def _resolve_board(board, switches, signals):
+    """Выбирает плату: ``auto`` — Uno, если скетч помещается в ОЗУ, иначе Mega."""
+    if board == "auto":
+        ram = 400 + len(switches) * 33 + len(signals) * 80
+        return "mega" if ram > 1600 else "uno"
+    _board_profile(board)
+    return board
+
 
 class ArduinoGenError(ValueError):
     """Ошибка генерации скетча (нет стрелок, конфликт пинов и т. п.)."""
@@ -99,20 +150,21 @@ SIGNAL_OUTPUT = "OUTPUT"
 SIGNAL_I2C = "I2C"
 
 
-def _pick_control_pin(used, allow_i2c=True):
+def _pick_control_pin(used, allow_i2c=True, board="uno"):
     """Свободный пин для управляющего входа (INPUT_PULLUP).
 
     Сначала перебирается пул переключателей, затем все допустимые пины
     Arduino. Возвращает ``None``, если свободных пинов нет — вызывающий
     код добавляет предупреждение вместо ошибки.
     """
-    candidates = list(DEFAULT_SWITCH_PINS)
-    candidates.extend(p for p in range(2, MAX_PIN + 1)
-                      if p not in DEFAULT_SWITCH_PINS)
+    profile = _board_profile(board)
+    candidates = list(profile["switch_pins"])
+    candidates.extend(p for p in range(2, profile["max_pin"] + 1)
+                      if p not in profile["switch_pins"])
     for candidate in candidates:
-        if candidate in RESERVED_PINS or candidate in used:
+        if candidate in profile["reserved"] or candidate in used:
             continue
-        if not allow_i2c and candidate in I2C_PINS:
+        if not allow_i2c and candidate in profile["i2c"]:
             continue
         return candidate
     return None
@@ -130,14 +182,17 @@ def _plan_toggles(plan):
 def _collect_pin_usage(plan):
     """Все назначения выводов плана: пин -> [(направление, устройство)]."""
     usage = {}
+    profile = _board_profile(plan.get("board", "uno"))
 
     def add(pin, direction, device):
         usage.setdefault(int(pin), []).append((direction, device))
 
     for arrow in plan.get("arrows") or []:
         number = arrow.get("number") or (arrow.get("index", 0) + 1)
-        add(arrow["servoPin"], SIGNAL_OUTPUT,
-            "сервопривод стрелки %s" % number)
+        pin = arrow["servoPin"]
+        if pin >= PCA_PIN_BASE:
+            continue
+        add(pin, SIGNAL_OUTPUT, "сервопривод стрелки %s" % number)
     for toggle in plan.get("toggles") or []:
         add(toggle["pin"], SIGNAL_INPUT,
             toggle.get("name") or toggle.get("id") or "переключатель")
@@ -148,8 +203,11 @@ def _collect_pin_usage(plan):
                     "огонь %d светофора %s"
                     % (lamp.get("lamp", 0), signal.get("label", "?")))
     if plan.get("pcfModules"):
-        add(18, SIGNAL_I2C, "I2C SDA (PCF8574)")
-        add(19, SIGNAL_I2C, "I2C SCL (PCF8574)")
+        add(profile["i2c"][0], SIGNAL_I2C, "I2C SDA (PCF8574)")
+        add(profile["i2c"][1], SIGNAL_I2C, "I2C SCL (PCF8574)")
+    if plan.get("pcaModules"):
+        add(profile["i2c"][0], SIGNAL_I2C, "I2C SDA (PCA9685)")
+        add(profile["i2c"][1], SIGNAL_I2C, "I2C SCL (PCA9685)")
     return usage
 
 
@@ -159,15 +217,19 @@ def _validate_plan_pins(plan):
     Один и тот же пин не может одновременно использоваться устройствами,
     которым нужны разные типы сигнала (например, INPUT переключателя и
     OUTPUT светодиода/сервопривода), а также несколькими однотипными
-    устройствами.
+    устройствами. Несколько I2C-устройств (PCF8574 и PCA9685) могут
+    делить одну шину.
     """
     usage = _collect_pin_usage(plan)
+    board = plan.get("board", "uno")
     for pin in sorted(usage):
         items = usage[pin]
-        _validate_pin(pin, "назначение пина")
+        _validate_pin(pin, "назначение пина", board)
         if len(items) <= 1:
             continue
         directions = {direction for direction, _ in items}
+        if directions == {SIGNAL_I2C}:
+            continue
         details = "; ".join("%s — %s" % (device, direction)
                             for direction, device in items)
         if SIGNAL_INPUT in directions and SIGNAL_OUTPUT in directions:
@@ -179,15 +241,16 @@ def _validate_plan_pins(plan):
     return usage
 
 
-def _validate_pin(pin, label):
-    if pin in RESERVED_PINS:
+def _validate_pin(pin, label, board="uno"):
+    profile = _board_profile(board)
+    if pin in profile["reserved"]:
         raise ArduinoGenError(
             "Пин %d (%s) зарезервирован: занят Serial или встроенным "
             "светодиодом" % (pin, label))
-    if not 2 <= pin <= MAX_PIN:
+    if not 2 <= pin <= profile["max_pin"]:
         raise ArduinoGenError(
             "Пин %d (%s) вне допустимого диапазона 2..%d"
-            % (pin, label, MAX_PIN))
+            % (pin, label, profile["max_pin"]))
     return pin
 
 
@@ -246,7 +309,8 @@ def _signal_lamp_count(signal):
     return len(signal_lamp_kinds(signal))
 
 
-def plan_signals(scheme, used_pins, signal_mode="auto"):
+def plan_signals(scheme, used_pins, signal_mode="auto", board="uno",
+                 i2c_reserved=False):
     """План светофоров для LayoutSigns (Svetofor): пины огней и аспект.
 
     ``used_pins`` — множество пинов, уже занятых стрелками (сервоприводы,
@@ -257,6 +321,7 @@ def plan_signals(scheme, used_pins, signal_mode="auto"):
     """
     if signal_mode not in ("auto", "arduino", "pcf", "off"):
         raise ArduinoGenError("Неизвестный режим светофоров: %s" % signal_mode)
+    profile = _board_profile(board)
     signals = collect_signals(scheme)
     if not signals or signal_mode == "off":
         return {"signals": [], "pcfModules": [], "warnings": []}
@@ -286,8 +351,9 @@ def plan_signals(scheme, used_pins, signal_mode="auto"):
         })
 
     total = sum(spec["lampCount"] for spec in specs)
-    free = [p for p in DEFAULT_SIGNAL_PINS
-            if p not in used_pins and p not in RESERVED_PINS]
+    free = [p for p in profile["signal_pins"]
+            if p not in used_pins and p not in profile["reserved"]
+            and not (i2c_reserved and p in profile["i2c"])]
     use_pcf = (signal_mode == "pcf") or (
         signal_mode != "arduino" and total > len(free))
     if signal_mode == "arduino" and total > len(free):
@@ -299,10 +365,10 @@ def plan_signals(scheme, used_pins, signal_mode="auto"):
     pcf_modules = []
     result = []
     if use_pcf:
-        if used_pins & I2C_PINS:
+        if used_pins & set(profile["i2c"]):
             raise ArduinoGenError(
-                "Для PCF8574 нужны свободные I2C-пины A4/A5 (18,19), "
-                "но они заняты стрелками/переключателями")
+                "Для PCF8574 нужны свободные I2C-пины платы (%d,%d), "
+                "но они заняты стрелками/переключателями" % tuple(profile["i2c"]))
         modules_needed = (total + 7) // 8
         if modules_needed > MAX_PCF_MODULES:
             raise ArduinoGenError(
@@ -334,7 +400,7 @@ def plan_signals(scheme, used_pins, signal_mode="auto"):
                 pin = free[cursor]
                 cursor += 1
                 _validate_pin(pin, "огонь %d светофора %s"
-                              % (lamp, spec["label"]))
+                              % (lamp, spec["label"]), board)
                 lamps.append({
                     "lamp": lamp,
                     "mode": "arduino",
@@ -478,7 +544,19 @@ def collect_switches(scheme):
 
 
 def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
-                 allow_empty=False):
+                 allow_empty=False, board="uno", servo_mode="auto"):
+    if sw_mode not in ("toggle", "per-arrow"):
+        raise ArduinoGenError("Неизвестный режим переключателей: %s" % sw_mode)
+    if servo_mode not in SERVO_MODES:
+        raise ArduinoGenError("Неизвестный режим сервоприводов: %s" % servo_mode)
+
+    scheme = normalize_scheme(scheme)
+    switches = collect_switches(scheme)
+    board = _resolve_board(board, switches, collect_signals(scheme))
+    profile = _board_profile(board)
+    if not switches and not allow_empty:
+        raise ArduinoGenError(
+            "В схеме нет стрелок — Arduino-скетч станции генерировать не из чего")
     """План генерации: стрелки, светофоры (LayoutSigns), пины и EEPROM.
 
     ``sw_mode``:
@@ -494,11 +572,6 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
     ``signal_mode``: ``auto`` / ``arduino`` / ``pcf`` / ``off``.
     ``allow_empty`` разрешает план без стрелок (для ТЗ SimulEDU).
     """
-    if sw_mode not in ("toggle", "per-arrow"):
-        raise ArduinoGenError("Неизвестный режим переключателей: %s" % sw_mode)
-
-    scheme = normalize_scheme(scheme)
-    switches = collect_switches(scheme)
     if not switches and not allow_empty:
         raise ArduinoGenError(
             "В схеме нет стрелок — Arduino-скетч станции генерировать не из чего")
@@ -508,6 +581,12 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
             % (len(switches), MAX_ARROWS))
 
     warnings = []
+    if board == "uno":
+        ram = 400 + len(switches) * 33 + len(collect_signals(scheme)) * 80
+        if ram > 1600:
+            warnings.append(
+                "Оценка ОЗУ Arduino Nano/Uno: %d байт — скетч может не "
+                "поместиться; выберите плату Mega или несколько плат" % ram)
     numbers = [str(sw.get("number", "")).strip() for sw in switches]
     pairs = [str(sw.get("pair", "") or "").strip() for sw in switches]
     empty = sum(1 for n in numbers if not n)
@@ -522,15 +601,33 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
     # Явные пины: проверяем и резервируем до автоматического распределения
     used = set()
     explicit_servo = {}
+    used_pca = set()
     for index, sw in enumerate(switches):
         servo_raw = _pin_number(sw.get("servoPin", 0))
         if servo_raw:
-            _validate_pin(servo_raw, "сервопривод стрелки %s"
-                          % (numbers[index] or index + 1))
-            if servo_raw in used:
-                raise ArduinoGenError(
-                    "Пин %d занят несколькими устройствами" % servo_raw)
-            used.add(servo_raw)
+            if servo_raw >= PCA_PIN_BASE:
+                channel = servo_raw - PCA_PIN_BASE
+                if servo_mode == "arduino":
+                    raise ArduinoGenError(
+                        "Стрелка %s: задан канал PCA9685 (%d), но выбран "
+                        "режим servo_mode=arduino" % (
+                            numbers[index] or index + 1, channel))
+                if not 0 <= channel < MAX_PCA_CHANNELS:
+                    raise ArduinoGenError(
+                        "Канал PCA9685 %d вне диапазона 0..%d"
+                        % (channel, MAX_PCA_CHANNELS - 1))
+                if servo_raw in used_pca:
+                    raise ArduinoGenError(
+                        "Канал PCA9685 %d занят несколькими устройствами"
+                        % channel)
+                used_pca.add(servo_raw)
+            else:
+                _validate_pin(servo_raw, "сервопривод стрелки %s"
+                              % (numbers[index] or index + 1), board)
+                if servo_raw in used:
+                    raise ArduinoGenError(
+                        "Пин %d занят несколькими устройствами" % servo_raw)
+                used.add(servo_raw)
             explicit_servo[index] = servo_raw
 
     # Группы стрелок для режима per-arrow: pair объединяет стрелки под один
@@ -575,7 +672,7 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
                         ", ".join("№" + n for n in nums),
                         ", ".join(str(p) for p in unique)))
             pin = unique[0]
-            _validate_pin(pin, "переключатель стрелки %s" % nums[0])
+            _validate_pin(pin, "переключатель стрелки %s" % nums[0], board)
             if pin in used:
                 raise ArduinoGenError(
                     "Пин %d занят несколькими устройствами" % pin)
@@ -592,7 +689,7 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
     common_sw_pin = None
     if sw_mode == "toggle":
         common_sw_pin = DEFAULT_SW_PIN if sw_pin is None else _pin_number(sw_pin)
-        _validate_pin(common_sw_pin, "общий переключатель")
+        _validate_pin(common_sw_pin, "общий переключатель", board)
         if common_sw_pin in used:
             raise ArduinoGenError(
                 "Пин %d общего переключателя уже занят сервоприводом"
@@ -600,30 +697,52 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
         used.add(common_sw_pin)
 
     has_signals = bool(collect_signals(scheme)) and signal_mode != "off"
-    # В режимах auto/pcf пины A4/A5 (18,19) могут понадобиться для I2C:
-    # не занимаем их автоматическим переключателем стрелок.
-    avoid_i2c = has_signals and signal_mode in ("auto", "pcf")
+    # I2C-пины платы могут понадобиться для PCF8574 (огни) и PCA9685
+    # (сервоприводы): не занимаем их автоматическим распределением.
+    i2c_pins = tuple(profile["i2c"])
+    avoid_i2c = (has_signals and signal_mode in ("auto", "pcf")) or (
+        servo_mode in ("auto", "pca9685"))
 
+    if servo_mode == "pca9685":
+        direct_pool = []
+    elif servo_mode == "arduino":
+        direct_pool = list(profile["servo_pins"])
+    else:
+        direct_pool = [p for p in profile["servo_pins"] if p not in i2c_pins]
+
+    pca_cursor = 0
     arrows = []
     for index, sw in enumerate(switches):
         servo_pin = explicit_servo.get(index)
         if servo_pin is None:
-            for candidate in DEFAULT_SERVO_PINS:
+            for candidate in direct_pool:
                 if candidate not in used:
                     servo_pin = candidate
                     used.add(servo_pin)
                     break
         if servo_pin is None:
-            raise ArduinoGenError(
-                "Не хватило свободных пинов для сервоприводов (стрелок %d)"
-                % len(switches))
+            if servo_mode == "arduino":
+                raise ArduinoGenError(
+                    "Не хватило свободных пинов для сервоприводов (стрелок %d)"
+                    % len(switches))
+            while (pca_cursor < MAX_PCA_CHANNELS and
+                   (PCA_PIN_BASE + pca_cursor) in used_pca):
+                pca_cursor += 1
+            if pca_cursor >= MAX_PCA_CHANNELS:
+                raise ArduinoGenError(
+                    "Не хватило каналов PCA9685 (максимум %d) для "
+                    "сервоприводов (стрелок %d)"
+                    % (MAX_PCA_CHANNELS, len(switches)))
+            servo_pin = PCA_PIN_BASE + pca_cursor
+            used_pca.add(servo_pin)
+            pca_cursor += 1
 
         arrow_sw_pin = None
         if sw_mode == "per-arrow":
             group = groups[arrow_group[index]]
             if group["pin"] is None:
                 group["pin"] = _pick_control_pin(
-                    used, allow_i2c=not avoid_i2c)
+                    used, allow_i2c=not avoid_i2c, board=board)
                 if group["pin"] is not None:
                     used.add(group["pin"])
             arrow_sw_pin = group["pin"]
@@ -634,6 +753,7 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
             "number": numbers[index] or str(index + 1),
             "pair": pairs[index],
             "servoPin": servo_pin,
+            "pca": servo_pin >= PCA_PIN_BASE,
             "swPin": arrow_sw_pin,
             "strAngle": _clamp_angle(sw.get("strAngle"), DEFAULT_STR_POS),
             "trnAngle": _clamp_angle(sw.get("trnAngle"), DEFAULT_TRN_POS),
@@ -641,6 +761,18 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
             "eepromTrn": index * EEPROM_STRIDE + 2,
             "eepromState": index * EEPROM_STRIDE + 3,
         })
+
+    pca_pins = sorted({a["servoPin"] for a in arrows
+                       if a["servoPin"] >= PCA_PIN_BASE})
+    pca_modules = []
+    if pca_pins:
+        modules_count = (max(pca_pins) - PCA_PIN_BASE) // 16 + 1
+        if modules_count > MAX_PCA_MODULES:
+            raise ArduinoGenError(
+                "Для сервоприводов не хватает модулей PCA9685 (максимум %d "
+                "по 16 каналов)" % MAX_PCA_MODULES)
+        pca_modules = [{"index": i, "address": PCA_BASE_ADDRESS + i}
+                       for i in range(modules_count)]
 
     if sw_mode == "per-arrow":
         missing_arrow_numbers = []
@@ -656,7 +788,8 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
                 "используйте режим toggle или задайте пины явно"
                 % ", ".join(missing_arrow_numbers))
 
-    signal_plan = plan_signals(scheme, used, signal_mode=signal_mode)
+    signal_plan = plan_signals(scheme, used, signal_mode=signal_mode,
+                               board=board, i2c_reserved=bool(pca_modules))
     signals = signal_plan["signals"]
     pcf_modules = signal_plan["pcfModules"]
     warnings.extend(signal_plan["warnings"])
@@ -667,13 +800,14 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
         for lamp in signal.get("lamps") or []:
             if lamp.get("mode") == "arduino":
                 used_after.add(lamp["pin"])
-    if pcf_modules:
-        used_after.add(18)
-        used_after.add(19)
+    if pcf_modules or pca_modules:
+        used_after.add(i2c_pins[0])
+        used_after.add(i2c_pins[1])
     missing_signal_labels = []
     signal_toggles = []
     for signal in signals:
-        pin = _pick_control_pin(used_after, allow_i2c=not pcf_modules)
+        pin = _pick_control_pin(
+            used_after, allow_i2c=not (pcf_modules or pca_modules), board=board)
         if pin is None:
             signal["swPin"] = None
             missing_signal_labels.append(signal["label"])
@@ -757,8 +891,11 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
         "swMode": sw_mode,
         "swPin": common_sw_pin,
         "signalMode": signal_mode,
+        "board": board,
+        "servoMode": servo_mode,
         "signals": signals,
         "pcfModules": pcf_modules,
+        "pcaModules": pca_modules,
         "arrows": arrows,
         "toggles": toggles,
         "warnings": warnings,
@@ -854,17 +991,23 @@ def _process_arrows(plan):
     return lines
 
 
-def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
+def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
+                 board="uno", servo_mode="auto",
+                 board_index=None, board_total=None):
     """Возвращает текст Arduino-скетча станции для схемы.
 
     Исключение :class:`ArduinoGenError` — если стрелок нет, пины конфликтуют
     или не хватает доступных пинов.
     """
     plan = plan_station(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
-                        signal_mode=signal_mode)
+                        signal_mode=signal_mode, board=board,
+                        servo_mode=servo_mode)
+    board = plan["board"]
+    profile = _board_profile(board)
     arrows = plan["arrows"]
     signals = plan["signals"]
     pcf_modules = plan["pcfModules"]
+    pca_modules = plan.get("pcaModules") or []
     count = len(arrows)
     meta = scheme.get("meta") if isinstance(scheme, dict) else None
     title = (meta or {}).get("title") or "без названия"
@@ -875,12 +1018,19 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
     lines.append(" * Источник: конструктор путевой схемы, схема: %s" % title)
     lines.append(" * Совместим с ArduinoStationBase.ino и stationLib.h/.cpp")
     lines.append(" * из проекта stationProgrammer (протокол программатора DEBUG).")
+    if board != "uno":
+        lines.append(" * Плата: %s" % profile["label"])
+    if board_index and board_total and board_total > 1:
+        lines.append(" * Плата %d из %d" % (board_index, board_total))
     if signals:
         lines.append(" * Стрелок: %d, светофоров: %d (%s)" % (
             count, len(signals),
             "PCF8574" if pcf_modules else "Arduino-пины"))
     else:
         lines.append(" * Стрелок: %d" % count)
+    if pca_modules:
+        lines.append(" * Сервоприводы: PCA9685, модулей: %d (виртуальный пин = 64 + канал)"
+                     % len(pca_modules))
     lines.append(" *")
     lines.append(" * Первичная инициализация: задайте KEY = INIT_KEY (350), прошейте")
     lines.append(" * плату — значения arrs[] запишутся в EEPROM; затем верните KEY = 340.")
@@ -894,6 +1044,8 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
         if pcf_modules:
             lines.append("#include <Wire.h>")
             lines.append("#include <Adafruit_PCF8574.h>")
+    if pca_modules and not pcf_modules:
+        lines.append("#include <Wire.h>")
     lines.append("")
     lines.append("// Режимы работы станции")
     lines.append("#define STATION 1")
@@ -908,6 +1060,9 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
     lines.append("")
     lines.append('#define ST_MSG "%s"' % ST_MSG)
     lines.append("")
+    if pca_modules:
+        lines.append("// PCA9685: виртуальный пин сервопривода = 64 + канал "
+                     "(модуль = канал / 16, адрес 0x40 + модуль)")
     lines.append("// Пины сервоприводов и переключателей (по схеме)")
     lines.extend(_pin_lines(plan))
     lines.append("")
@@ -920,7 +1075,10 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
         lines.append("#define LAMP_LUNAR 3")
         lines.append("")
         if pcf_modules:
-            lines.append("// PCF8574: I2C-шина A4/A5 (пины 18/19)")
+            if board == "uno":
+                lines.append("// PCF8574: I2C-шина A4/A5 (пины 18/19)")
+            else:
+                lines.append("// PCF8574: I2C-шина (пины %d/%d)" % tuple(profile["i2c"]))
         else:
             lines.append("// Пины огней светофоров (Arduino)")
             lines.extend(_signal_pin_lines(signals))
@@ -956,7 +1114,7 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
             lines.append("")
         lines.extend(_signal_objects(signals))
         lines.append("")
-    lines.append("int assocArray[40];")
+    lines.append("int8_t assocArray[128];")
     lines.append("")
     lines.append("void send(const arrowInf* sheet);")
     lines.append("bool receive(arrowInf* sheet);")
@@ -1077,13 +1235,13 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
     lines.append("")
     lines.append("")
     lines.append("void makeAssocArray() {")
-    lines.append("    for (int i = 0; i < 40; i++) {")
+    lines.append("    for (int i = 0; i < 128; i++) {")
     lines.append("        assocArray[i] = -1;")
     lines.append("    }")
     lines.append("")
     lines.append("    for (int i = 0; i < ARR_COUNT; i++) {")
     lines.append("        int pin = arrs[i].pin;")
-    lines.append("        if (pin >= 0 && pin < 40) {")
+    lines.append("        if (pin >= 0 && pin < 128) {")
     lines.append("            assocArray[pin] = i;")
     lines.append("        }")
     lines.append("    }")
@@ -1123,7 +1281,7 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
     lines.append("    String action = cmd.substring(indexOfSemiColon + 1, actionColon);")
     lines.append("    int value = cmd.substring(actionColon + 1, indexOfPoint).toInt();")
     lines.append("")
-    lines.append("    if (pin < 0 || pin >= 40) {")
+    lines.append("    if (pin < 0 || pin >= 128) {")
     lines.append("        return;")
     lines.append("    }")
     lines.append("")
@@ -1159,22 +1317,151 @@ def build_sketch(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
     return "\n".join(lines) + "\n"
 
 
-def generate(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto"):
+def _split_even(items, parts):
+    q, r = divmod(len(items), parts)
+    out = []
+    pos = 0
+    for i in range(parts):
+        size = q + (1 if i < r else 0)
+        out.append(items[pos:pos + size])
+        pos += size
+    return out
+
+
+def _subset_scheme(scheme, switch_list, signal_list):
+    out = dict(scheme)
+    elements = []
+    for el in scheme.get("elements") or []:
+        if not isinstance(el, dict):
+            continue
+        if el.get("type") in ("switch", "signal"):
+            continue
+        elements.append(el)
+    elements.extend(switch_list)
+    elements.extend(signal_list)
+    out["elements"] = elements
+    return out
+
+
+def generate(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
+             board="uno", servo_mode="auto", boards=1):
     """Генерирует скетч и возвращает словарь для HTTP-ответа."""
-    plan = plan_station(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
-                        signal_mode=signal_mode)
-    scheme = normalize_scheme(scheme)
-    title = scheme["meta"].get("title") or "station"
+    if servo_mode not in SERVO_MODES:
+        raise ArduinoGenError("Неизвестный режим сервоприводов: %s" % servo_mode)
+    try:
+        boards = int(boards)
+    except (TypeError, ValueError):
+        boards = 1
+    if not 1 <= boards <= MAX_BOARDS:
+        raise ArduinoGenError("Число плат должно быть от 1 до %d" % MAX_BOARDS)
+
+    normalized = normalize_scheme(scheme)
+    title = normalized["meta"].get("title") or "station"
+    switches = collect_switches(normalized)
+    signals = collect_signals(normalized)
+    if board == "auto":
+        if boards > 1:
+            sw_parts = _split_even(switches, boards)
+            sig_parts = _split_even(signals, boards)
+            fits_uno = all(
+                400 + len(g) * 33 + len(sg) * 80 <= 1600
+                for g, sg in zip(sw_parts, sig_parts))
+            board = "uno" if fits_uno else "mega"
+        else:
+            board = _resolve_board("auto", switches, signals)
+    else:
+        _board_profile(board)
+
+    if boards == 1:
+        plan = plan_station(normalized, sw_mode=sw_mode, sw_pin=sw_pin,
+                            signal_mode=signal_mode, board=board,
+                            servo_mode=servo_mode)
+        code = build_sketch(normalized, sw_mode=sw_mode, sw_pin=sw_pin,
+                            signal_mode=signal_mode, board=board,
+                            servo_mode=servo_mode)
+        return {
+            "code": code,
+            "swMode": plan["swMode"],
+            "swPin": plan["swPin"],
+            "signalMode": plan["signalMode"],
+            "board": plan["board"],
+            "servoMode": plan["servoMode"],
+            "boards": 1,
+            "signals": plan["signals"],
+            "pcfModules": plan["pcfModules"],
+            "pcaModules": plan["pcaModules"],
+            "arrows": plan["arrows"],
+            "toggles": plan.get("toggles", []),
+            "warnings": plan["warnings"],
+            "filename": title + ".ino",
+        }
+
+    if len(switches) < boards:
+        raise ArduinoGenError(
+            "Плат %d, а стрелок в схеме только %d" % (boards, len(switches)))
+    groups = _split_even(switches, boards)
+    signal_groups = _split_even(signals, boards)
+    board_plans = []
+    all_arrows = []
+    all_signals = []
+    all_toggles = []
+    all_warnings = []
+    code_parts = []
+    for bi, group in enumerate(groups):
+        sub = _subset_scheme(normalized, group, signal_groups[bi])
+        plan = plan_station(sub, sw_mode=sw_mode, sw_pin=sw_pin,
+                            signal_mode=signal_mode, board=board,
+                            servo_mode=servo_mode)
+        code = build_sketch(sub, sw_mode=sw_mode, sw_pin=sw_pin,
+                            signal_mode=signal_mode, board=board,
+                            servo_mode=servo_mode,
+                            board_index=bi + 1, board_total=boards)
+        arrows = [dict(a, board=bi + 1) for a in plan["arrows"]]
+        all_arrows.extend(arrows)
+        all_signals.extend(dict(s, board=bi + 1) for s in plan["signals"])
+        all_toggles.extend(dict(t, board=bi + 1)
+                           for t in plan.get("toggles", []))
+        for w in plan["warnings"]:
+            if w not in all_warnings:
+                all_warnings.append(w)
+        board_plans.append({
+            "board": bi + 1,
+            "totalBoards": boards,
+            "code": code,
+            "swMode": plan["swMode"],
+            "swPin": plan["swPin"],
+            "signalMode": plan["signalMode"],
+            "signals": plan["signals"],
+            "pcfModules": plan["pcfModules"],
+            "pcaModules": plan["pcaModules"],
+            "arrows": plan["arrows"],
+            "toggles": plan.get("toggles", []),
+            "warnings": plan["warnings"],
+            "filename": "%s-plata-%d.ino" % (title, bi + 1),
+        })
+        code_parts.append(code)
+    first = board_plans[0]
+    pca_all = []
+    pcf_all = []
+    for bp in board_plans:
+        for mod in bp["pcaModules"]:
+            pca_all.append(dict(mod, board=bp["board"]))
+        for mod in bp["pcfModules"]:
+            pcf_all.append(dict(mod, board=bp["board"]))
     return {
-        "code": build_sketch(scheme, sw_mode=sw_mode, sw_pin=sw_pin,
-                             signal_mode=signal_mode),
-        "swMode": plan["swMode"],
-        "swPin": plan["swPin"],
-        "signalMode": plan["signalMode"],
-        "signals": plan["signals"],
-        "pcfModules": plan["pcfModules"],
-        "arrows": plan["arrows"],
-        "toggles": plan.get("toggles", []),
-        "warnings": plan["warnings"],
+        "code": "\n".join(code_parts),
+        "swMode": first["swMode"],
+        "swPin": first["swPin"],
+        "signalMode": signal_mode,
+        "board": board,
+        "servoMode": servo_mode,
+        "boards": boards,
+        "signals": all_signals,
+        "pcfModules": pcf_all,
+        "pcaModules": pca_all,
+        "arrows": all_arrows,
+        "toggles": all_toggles,
+        "warnings": all_warnings,
+        "boardPlans": board_plans,
         "filename": title + ".ino",
     }

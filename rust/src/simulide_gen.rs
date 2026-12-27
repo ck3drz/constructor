@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::arduino_gen::{plan_station, py_str, py_truthy};
+use crate::arduino_gen::{py_str, py_truthy};
 use crate::model::normalize_scheme;
 
 /// Положение подцепи Uno-1 на листе
@@ -473,7 +473,15 @@ fn build_plan(
     signal_mode: &str,
 ) -> Result<(Value, Value), String> {
     let normalized = normalize_scheme(scheme);
-    let plan = plan_station(&normalized, sw_mode, sw_pin, signal_mode, false)?;
+    let plan = crate::arduino_gen::plan_station_opts(
+        &normalized,
+        sw_mode,
+        sw_pin,
+        signal_mode,
+        false,
+        "uno",
+        "arduino",
+    )?;
     Ok((normalized, plan))
 }
 
