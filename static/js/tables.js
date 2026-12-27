@@ -268,6 +268,8 @@
 
   // -------------------------------------------------------------- враждебность
 
+  const HOSTILITY_CHUNK = 100;
+
   function renderHostility(host) {
     const wrap = section('Взаимно враждебные маршруты',
       'Такие маршруты нельзя установить одновременно.');
@@ -278,16 +280,60 @@
       return;
     }
     const grid = table(['Маршрут', 'Название', 'Враждебен', 'Название', 'Причина']);
-    rows.forEach(function (row) {
-      const tr = el('tr');
-      tr.appendChild(textCell(row.a, 'strong'));
-      tr.appendChild(textCell(row.aName));
-      tr.appendChild(textCell(row.b, 'strong'));
-      tr.appendChild(textCell(row.bName));
-      tr.appendChild(textCell(row.reason, 'muted'));
-      grid.body.appendChild(tr);
-    });
+    const note = el('p', 'hint-row hidden');
+    const controls = el('div', 'btn-row hidden');
+    let shown = 0;
+
+    const updateMore = function () {
+      controls.textContent = '';
+      if (shown < rows.length) {
+        note.textContent = 'Показано ' + shown + ' из ' + rows.length + ' пар.';
+        note.classList.remove('hidden');
+        if (rows.length - shown > HOSTILITY_CHUNK) {
+          const next = el('button', null,
+            'Показать ещё ' + Math.min(HOSTILITY_CHUNK, rows.length - shown));
+          next.type = 'button';
+          next.addEventListener('click', function () { appendChunk(HOSTILITY_CHUNK); });
+          controls.appendChild(next);
+        }
+        const all = el('button', null, 'Показать все (' + rows.length + ')');
+        all.type = 'button';
+        all.addEventListener('click', function () { appendChunk(rows.length - shown); });
+        controls.appendChild(all);
+        controls.classList.remove('hidden');
+      } else if (rows.length > HOSTILITY_CHUNK) {
+        note.textContent = 'Показаны все ' + rows.length + ' пар.';
+        note.classList.remove('hidden');
+        controls.classList.add('hidden');
+      } else {
+        note.classList.add('hidden');
+        controls.classList.add('hidden');
+      }
+    };
+
+    const appendChunk = function (count) {
+      const end = Math.min(rows.length, shown + count);
+      if (end <= shown) return;
+      const fragment = document.createDocumentFragment();
+      for (let i = shown; i < end; i += 1) {
+        const row = rows[i];
+        const tr = el('tr');
+        tr.appendChild(textCell(row.a, 'strong'));
+        tr.appendChild(textCell(row.aName));
+        tr.appendChild(textCell(row.b, 'strong'));
+        tr.appendChild(textCell(row.bName));
+        tr.appendChild(textCell(row.reason, 'muted'));
+        fragment.appendChild(tr);
+      }
+      shown = end;
+      grid.body.appendChild(fragment);
+      updateMore();
+    };
+
     wrap.appendChild(grid.node);
+    wrap.appendChild(note);
+    wrap.appendChild(controls);
+    appendChunk(HOSTILITY_CHUNK);
     host.appendChild(wrap);
   }
 

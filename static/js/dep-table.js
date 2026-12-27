@@ -50,6 +50,33 @@ window.Rail = window.Rail || {};
     const changed = function (value, detail) {
       if (options.onChange) options.onChange(value, detail || {});
     };
+    const toggleCell = function (cell) {
+      const route = routeById(cell.dataset.routeId);
+      const switchIndex = parseInt(cell.dataset.switchIndex, 10);
+      const column = switches[switchIndex];
+      if (!route || !column) return;
+      const current = route.switches || [];
+      const states = column.ids.map(function (elementId) {
+        return current.find(function (item) { return item.id === elementId; });
+      });
+      let now = null;
+      if (states.length && states.every(function (item) {
+        return item && item.pos === 'plus';
+      })) now = '+';
+      else if (states.length && states.every(function (item) {
+        return item && item.pos === 'minus';
+      })) now = '-';
+      const next = now === null ? 'plus' : (now === '+' ? 'minus' : null);
+      route.switches = current.filter(function (item) {
+        return column.ids.indexOf(item.id) < 0;
+      });
+      if (next) {
+        column.ids.forEach(function (elementId) {
+          route.switches.push({ id: elementId, pos: next });
+        });
+      }
+      changed(undefined, { immediate: true });
+    };
 
     const wrap = el('div', 'dep-wrap');
     const grid = el('table', 'grid-table dep-table');
@@ -103,6 +130,19 @@ window.Rail = window.Rail || {};
     grid.appendChild(thead);
 
     const tbody = el('tbody');
+    if (editable && switches.length) {
+      tbody.addEventListener('click', function (event) {
+        const cell = event.target.closest ? event.target.closest('td.dep-cell.editable') : null;
+        if (cell && cell.dataset.routeId) toggleCell(cell);
+      });
+      tbody.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const cell = event.target.closest ? event.target.closest('td.dep-cell.editable') : null;
+        if (!cell || !cell.dataset.routeId) return;
+        event.preventDefault();
+        toggleCell(cell);
+      });
+    }
     let index = 0;
     (table.groups || []).forEach(function (group) {
       const directionCell = el('td', 'group-cell', group.label);
@@ -143,49 +183,19 @@ window.Rail = window.Rail || {};
 
           tr.appendChild(el('td', 'dep-number strong', row.signal));
 
-          switches.forEach(function (column) {
+          switches.forEach(function (column, switchIndex) {
             const value = row.switches[column.id];
             const cell = el('td', 'dep-cell' + (value ? ' pos-' + (value === '+' ? 'plus' : 'minus') : ''),
               value || '·');
             if (editable) {
               cell.classList.add('editable');
+              cell.dataset.routeId = row.id;
+              cell.dataset.switchIndex = String(switchIndex);
               cell.title = 'Щёлкните или нажмите Enter, чтобы изменить положение';
               cell.tabIndex = 0;
               cell.setAttribute('role', 'button');
               cell.setAttribute('aria-label', 'Стрелка ' + column.label + ': '
                 + (value === '+' ? 'плюсовое положение' : (value === '-' ? 'минусовое положение' : 'не входит в маршрут')));
-              const toggle = function () {
-                const route = routeById(row.id);
-                if (!route) return;
-                const current = route.switches || [];
-                const states = column.ids.map(function (elementId) {
-                  return current.find(function (item) { return item.id === elementId; });
-                });
-                let now = null;
-                if (states.length && states.every(function (item) {
-                  return item && item.pos === 'plus';
-                })) now = '+';
-                else if (states.length && states.every(function (item) {
-                  return item && item.pos === 'minus';
-                })) now = '-';
-                const next = now === null ? 'plus' : (now === '+' ? 'minus' : null);
-                route.switches = current.filter(function (item) {
-                  return column.ids.indexOf(item.id) < 0;
-                });
-                if (next) {
-                  column.ids.forEach(function (elementId) {
-                    route.switches.push({ id: elementId, pos: next });
-                  });
-                }
-                changed(undefined, { immediate: true });
-              };
-              cell.addEventListener('click', toggle);
-              cell.addEventListener('keydown', function (event) {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  toggle();
-                }
-              });
             }
             tr.appendChild(cell);
           });
