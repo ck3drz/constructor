@@ -111,6 +111,14 @@
   let layerGrid = null;
   let layerContent = null;
   let layerOverlay = null;
+  let boardSize = { w: 900, h: 600 };
+  let boardObserver = null;
+  let gridCache = null;
+  let wheelPending = null;
+  let wheelRaf = 0;
+  let pendingView = null;
+  let viewRaf = 0;
+  let svgPoint = null;
 
   // ------------------------------------------------------------------ выборки
 
@@ -125,7 +133,7 @@
   }
 
   function unitPx() {
-    const width = svg.clientWidth || 800;
+    const width = boardSize.w || 800;
     return width / state.view.w;
   }
 
@@ -315,15 +323,37 @@
   }
 
   function renderGrid() {
-    layerGrid.textContent = '';
-    if (!state.grid) return;
+    if (!layerGrid) return;
+    if (!state.grid) {
+      if (gridCache) {
+        layerGrid.textContent = '';
+        gridCache = null;
+      }
+      return;
+    }
     const v = state.view;
     const g = Rail.grid();
-    const x0 = Math.floor(v.x);
-    const x1 = Math.ceil(v.x + v.w);
-    const y0 = Math.floor(v.y);
-    const y1 = Math.ceil(v.y + v.h);
-    const showMinor = (x1 - x0) < 300 && (y1 - y0) < 200;
+    const vx0 = Math.floor(v.x);
+    const vx1 = Math.ceil(v.x + v.w);
+    const vy0 = Math.floor(v.y);
+    const vy1 = Math.ceil(v.y + v.h);
+    const showMinor = (vx1 - vx0) < 300 && (vy1 - vy0) < 200;
+    const cache = gridCache;
+    if (cache && cache.minor === showMinor && cache.g === g
+      && v.x >= cache.x0 && v.y >= cache.y0
+      && v.x + v.w <= cache.x1 && v.y + v.h <= cache.y1) {
+      return;
+    }
+
+    // Сетка строится с запасом вокруг вида, чтобы не пересоздавать DOM
+    // на каждом кадре масштабирования и панорамирования.
+    const marginX = Math.max(v.w * 0.5, 8);
+    const marginY = Math.max(v.h * 0.5, 8);
+    const x0 = Math.floor(v.x - marginX);
+    const x1 = Math.ceil(v.x + v.w + marginX);
+    const y0 = Math.floor(v.y - marginY);
+    const y1 = Math.ceil(v.y + v.h + marginY);
+    layerGrid.textContent = '';
 
     let minor = '';
     if (showMinor) {
@@ -356,6 +386,7 @@
         d: major, stroke: '#e6ecf3', 'stroke-width': String(1.2 / g), fill: 'none',
       }));
     }
+    gridCache = { x0: x0, y0: y0, x1: x1, y1: y1, minor: showMinor, g: g };
   }
 
   function renderContent() {
@@ -797,16 +828,39 @@
   }
 
   function setView(x, y, w, h) {
-    state.view = { x: x, y: y, w: Math.max(2, w), h: Math.max(2, h) };
+    const nextW = Math.max(2, w);
+    const nextH = Math.max(2, h);
+    const v = state.view;
+    if (v && v.x === x && v.y === y && v.w === nextW && v.h === nextH) return;
+    state.view = { x: x, y: y, w: nextW, h: nextH };
     svg.setAttribute('viewBox', [state.view.x, state.view.y, state.view.w, state.view.h].join(' '));
     updateHud();
     renderGrid();
   }
 
+  function scheduleView(x, y, w, h) {
+    pendingView = { x: x, y: y, w: w, h: h };
+    if (viewRaf) return;
+    viewRaf = window.requestAnimationFrame(function () {
+      viewRaf = 0;
+      const next = pendingView;
+      pendingView = null;
+      if (next) setView(next.x, next.y, next.w, next.h);
+    });
+  }
+
+  function measureBoard() {
+    if (!svg) return;
+    const w = svg.clientWidth;
+    const h = svg.clientHeight;
+    if (w > 0) boardSize.w = w;
+    if (h > 0) boardSize.h = h;
+  }
+
   function fitView() {
     const b = Rail.schemeBBox(elements(), 3);
-    const boardW = svg.clientWidth || 900;
-    const boardH = svg.clientHeight || 600;
+    const boardW = boardSize.w || 900;
+    const boardH = boardSize.h || 600;
     const aspect = boardW / boardH;
     let w = b[2] - b[0];
     let h = b[3] - b[1];
@@ -841,12 +895,17 @@
 
   // ------------------------------------------------------------- координаты
 
-  function toGrid(event) {
-    const point = svg.createSVGPoint();
-    point.x = event.clientX;
-    point.y = event.clientY;
-    const local = point.matrixTransform(svg.getScreenCTM().inverse());
+  function toGridAt(clientX, clientY) {
+    if (!svgPoint) svgPoint = svg.createSVGPoint();
+    svgPoint.x = clientX;
+    svgPoint.y = clientY;
+    const ctm = svg.getScreenCTM();
+    const local = ctm ? svgPoint.matrixTransform(ctm.inverse()) : svgPoint;
     return [local.x, local.y];
+  }
+
+  function toGrid(event) {
+    return toGridAt(event.clientX, event.clientY);
   }
 
   // ------------------------------------------------------------ взаимодействие
@@ -861,7 +920,15 @@
     const point = toGrid(event);
 
     if (event.button === 1 || state.spaceDown) {
-      state.drag = { mode: 'pan', start: point, view: Object.assign({}, state.view) };
+      const ctm = svg.getScreenCTM();
+      state.drag = {
+        mode: 'pan',
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        scaleX: ctm && ctm.a ? ctm.a : 1,
+        scaleY: ctm && ctm.d ? ctm.d : 1,
+        view: Object.assign({}, state.view),
+      };
       $('#board').classList.add('panning');
       event.preventDefault();
       return;
@@ -916,10 +983,20 @@
   }
 
   function onMouseMove(event) {
+    const drag = state.drag;
+    if (drag && drag.mode === 'pan') {
+      const sx = drag.scaleX || 1;
+      const sy = drag.scaleY || 1;
+      const dx = (event.clientX - drag.startClientX) / sx;
+      const dy = (event.clientY - drag.startClientY) / sy;
+      scheduleView(drag.view.x - dx, drag.view.y - dy, drag.view.w, drag.view.h);
+      return;
+    }
+
     const point = toGrid(event);
     $('#hud-pos').textContent = Math.round(point[0]) + '; ' + Math.round(point[1]);
 
-    if (!state.drag) {
+    if (!drag) {
       if (state.tool) {
         const el = makeElement(state.tool, point[0], point[1]);
         const snapped = applySnap(el, point[0], point[1], null);
@@ -929,16 +1006,6 @@
         state.snapHint = snapped.snapped ? snapped.hint : null;
         renderOverlay();
       }
-      return;
-    }
-
-    const drag = state.drag;
-
-    if (drag.mode === 'pan') {
-      const k = state.view.w / (svg.clientWidth || 800);
-      setView(drag.view.x - (point[0] - drag.start[0]),
-        drag.view.y - (point[1] - drag.start[1]),
-        drag.view.w, drag.view.h);
       return;
     }
 
@@ -1004,14 +1071,28 @@
 
   function onWheel(event) {
     event.preventDefault();
-    const point = toGrid(event);
-    const factor = Math.pow(1.0015, event.deltaY);
-    const v = state.view;
-    const nw = clamp(v.w * factor, 6, 1200);
-    const nh = nw * (v.h / v.w);
-    const kx = (point[0] - v.x) / v.w;
-    const ky = (point[1] - v.y) / v.h;
-    setView(point[0] - kx * nw, point[1] - ky * nh, nw, nh);
+    const factor = clamp(Math.pow(1.0015, event.deltaY), 1e-6, 1e6);
+    if (!wheelPending) {
+      wheelPending = { clientX: event.clientX, clientY: event.clientY, factor: factor };
+    } else {
+      wheelPending.clientX = event.clientX;
+      wheelPending.clientY = event.clientY;
+      wheelPending.factor = clamp(wheelPending.factor * factor, 1e-6, 1e6);
+    }
+    if (wheelRaf) return;
+    wheelRaf = window.requestAnimationFrame(function () {
+      wheelRaf = 0;
+      const pending = wheelPending;
+      wheelPending = null;
+      if (!pending) return;
+      const point = toGridAt(pending.clientX, pending.clientY);
+      const v = state.view;
+      const nw = clamp(v.w * pending.factor, 6, 1200);
+      const nh = nw * (v.h / v.w);
+      const kx = (point[0] - v.x) / v.w;
+      const ky = (point[1] - v.y) / v.h;
+      setView(point[0] - kx * nw, point[1] - ky * nh, nw, nh);
+    });
   }
 
   // ------------------------------------------------------------------ элементы
@@ -3097,7 +3178,11 @@
       if (event.code === 'Space') state.spaceDown = false;
     });
     window.addEventListener('blur', function () { state.spaceDown = false; });
-    window.addEventListener('resize', function () { renderGrid(); });
+    window.addEventListener('resize', function () { measureBoard(); renderGrid(); });
+    if (typeof ResizeObserver !== 'undefined') {
+      boardObserver = new ResizeObserver(function () { measureBoard(); renderGrid(); });
+      boardObserver.observe(svg);
+    }
     window.addEventListener('beforeunload', function (event) {
       if (!state.dirty) return undefined;
       event.preventDefault();
@@ -3129,6 +3214,7 @@
     svg.appendChild(layerGrid);
     svg.appendChild(layerContent);
     svg.appendChild(layerOverlay);
+    measureBoard();
 
     try {
       state.catalog = await api('/api/catalog');
