@@ -1089,7 +1089,7 @@ pub fn plan_station_opts(
     }
     if !missing_signal_labels.is_empty() {
         warnings.push(format!(
-            "Не хватило свободных пинов Arduino для переключателей светофоров: без переключателей остались светофоры {}",
+            "Не хватило свободных пинов Arduino для переключателей светофоров: без переключателей остались светофоры {}. Выберите один из вариантов: плата Arduino Mega 2560 (board=mega), сервоприводы на PCA9685 (servo_mode=pca9685) или несколько плат (boards=2…8)",
             missing_signal_labels.join(", ")
         ));
     }

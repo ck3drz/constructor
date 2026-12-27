@@ -833,7 +833,10 @@ def plan_station(scheme, sw_mode="toggle", sw_pin=None, signal_mode="auto",
     if missing_signal_labels:
         warnings.append(
             "Не хватило свободных пинов Arduino для переключателей "
-            "светофоров: без переключателей остались светофоры %s"
+            "светофоров: без переключателей остались светофоры %s. "
+            "Выберите один из вариантов: плата Arduino Mega 2560 "
+            "(board=mega), сервоприводы на PCA9685 (servo_mode=pca9685) "
+            "или несколько плат (boards=2…8)"
             % ", ".join(missing_signal_labels))
 
     toggles = []

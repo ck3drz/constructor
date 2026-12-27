@@ -912,7 +912,9 @@ class ArduinoGenTest(unittest.TestCase):
         self.assertEqual(result["warnings"], [
             "Не хватило свободных пинов Arduino для переключателей "
             "светофоров: без переключателей остались светофоры "
-            "Н3, Н5, Ч, Ч2, Ч4, Ч6"])
+            "Н3, Н5, Ч, Ч2, Ч4, Ч6. Выберите один из вариантов: "
+            "плата Arduino Mega 2560 (board=mega), сервоприводы на "
+            "PCA9685 (servo_mode=pca9685) или несколько плат (boards=2…8)"])
         self.assertIn('#include "stationLib.h"', code)
         self.assertIn("#include <EEPROM.h>", code)
         self.assertIn("#define ARR_COUNT 10", code)
