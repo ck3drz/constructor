@@ -5,6 +5,52 @@
   const Rail = window.Rail;
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
+  const CANVAS_THEMES = {
+    light: {
+      gridMinor: '#f2f5f9',
+      gridMajor: '#e6ecf3',
+      select: '#1f6feb',
+      marqueeFill: 'rgba(31,111,235,.08)',
+      portBusy: '#94a3b8',
+      portFree: '#1f9d55',
+      portOutline: '#ffffff',
+      sectionActive: '#0f9d58',
+      sectionIdle: '#7f93a8',
+      sectionBound: '#c0392b',
+      sectionLabel: '#5b6b7c',
+      route: '#e0245e',
+      routeMinusFill: '#fdecea',
+      routePlusFill: '#e8f6ee',
+      routeMinus: '#c0392b',
+      routePlus: '#1f9d55',
+      routeHalo: '#ffffff',
+    },
+    dark: {
+      gridMinor: '#1c2735',
+      gridMajor: '#2a3a4f',
+      select: '#5c9dff',
+      marqueeFill: 'rgba(92,157,255,.12)',
+      portBusy: '#788da3',
+      portFree: '#5ccb8e',
+      portOutline: '#0f151e',
+      sectionActive: '#5ccb8e',
+      sectionIdle: '#93a6bc',
+      sectionBound: '#ff8576',
+      sectionLabel: '#a3b6ca',
+      route: '#ff5c8a',
+      routeMinusFill: '#3a1f1e',
+      routePlusFill: '#163526',
+      routeMinus: '#ff8576',
+      routePlus: '#5ccb8e',
+      routeHalo: '#0f151e',
+    },
+  };
+
+  function canvasTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark'
+      ? CANVAS_THEMES.dark : CANVAS_THEMES.light;
+  }
+
   // ------------------------------------------------------------------ утилиты
 
   const $ = function (sel) { return document.querySelector(sel); };
@@ -322,6 +368,22 @@
     syncFieldsFromSelection();
   }
 
+  function applyCanvasTheme(theme) {
+    const value = theme === 'dark' ? 'dark' : 'light';
+    if (Rail.Render && Rail.Render.setTheme) Rail.Render.setTheme(value);
+    gridCache = null;
+    if (!state.catalog || !state.scheme || !layerContent) return;
+    buildPalette();
+    document.querySelectorAll('.palette-item').forEach(function (node) {
+      node.classList.toggle('active', node.dataset.type === state.tool);
+    });
+    const search = $('#palette-search');
+    if (search && search.value.trim()) search.dispatchEvent(new Event('input'));
+    renderGrid();
+    renderContent();
+    renderOverlay();
+  }
+
   function renderGrid() {
     if (!layerGrid) return;
     if (!state.grid) {
@@ -355,6 +417,7 @@
     const y1 = Math.ceil(v.y + v.h + marginY);
     layerGrid.textContent = '';
 
+    const palette = canvasTheme();
     let minor = '';
     if (showMinor) {
       for (let x = x0; x <= x1; x += 1) {
@@ -368,7 +431,7 @@
     }
     if (minor) {
       layerGrid.appendChild(mkSvg('path', {
-        d: minor, stroke: '#f2f5f9', 'stroke-width': String(1 / g), fill: 'none',
+        d: minor, stroke: palette.gridMinor, 'stroke-width': String(1 / g), fill: 'none',
       }));
     }
 
@@ -383,7 +446,7 @@
     }
     if (major) {
       layerGrid.appendChild(mkSvg('path', {
-        d: major, stroke: '#e6ecf3', 'stroke-width': String(1.2 / g), fill: 'none',
+        d: major, stroke: palette.gridMajor, 'stroke-width': String(1.2 / g), fill: 'none',
       }));
     }
     gridCache = { x0: x0, y0: y0, x1: x1, y1: y1, minor: showMinor, g: g };
@@ -409,6 +472,7 @@
   function renderOverlay() {
     layerOverlay.textContent = '';
     const g = Rail.grid();
+    const palette = canvasTheme();
 
     // габариты выделенных
     selectedElements().forEach(function (el) {
@@ -417,7 +481,7 @@
       const node = mkSvg('rect', {
         x: b[0] - pad, y: b[1] - pad,
         width: (b[2] - b[0]) + pad * 2, height: (b[3] - b[1]) + pad * 2,
-        fill: 'none', stroke: '#1f6feb', 'stroke-width': String(1.4 / g),
+        fill: 'none', stroke: palette.select, 'stroke-width': String(1.4 / g),
         'stroke-dasharray': (5 / g) + ' ' + (3 / g), rx: 2 / g,
       });
       layerOverlay.appendChild(node);
@@ -448,8 +512,8 @@
           Math.round(p.y * 1000) / 1000])];
         layerOverlay.appendChild(mkSvg('circle', {
           cx: p.x, cy: p.y, r: 0.16,
-          fill: busy ? '#94a3b8' : '#1f9d55',
-          stroke: '#fff', 'stroke-width': String(1.2 / g),
+          fill: busy ? palette.portBusy : palette.portFree,
+          stroke: palette.portOutline, 'stroke-width': String(1.2 / g),
         }));
       });
     });
@@ -469,7 +533,7 @@
       layerOverlay.appendChild(mkSvg('rect', {
         x: Math.min(m.a[0], m.b[0]), y: Math.min(m.a[1], m.b[1]),
         width: Math.abs(m.b[0] - m.a[0]), height: Math.abs(m.b[1] - m.a[1]),
-        fill: 'rgba(31,111,235,.08)', stroke: '#1f6feb',
+        fill: palette.marqueeFill, stroke: palette.select,
         'stroke-width': String(1 / g), 'stroke-dasharray': (4 / g) + ' ' + (3 / g),
       }));
     }
@@ -548,9 +612,10 @@
   function drawSections(g) {
     if (!state.showSections || !state.sections.length) return;
     const showNames = unitPx() > 11;
+    const palette = canvasTheme();
     state.sections.forEach(function (section) {
       const active = section.id === state.activeSectionId;
-      const color = active ? '#0f9d58' : '#7f93a8';
+      const color = active ? palette.sectionActive : palette.sectionIdle;
       (section.segments || []).forEach(function (line) {
         if (line.length < 2) return;
         layerOverlay.appendChild(Rail.Render.poly(line, {
@@ -566,14 +631,14 @@
         layerOverlay.appendChild(Rail.Render.line(
           [node[0] - nx * half, node[1] - ny * half],
           [node[0] + nx * half, node[1] + ny * half],
-          { color: active ? '#0f9d58' : '#c0392b', width: active ? 3.2 : 2.4 }, g));
+          { color: active ? palette.sectionActive : palette.sectionBound, width: active ? 3.2 : 2.4 }, g));
       });
       if (showNames || active) {
         if (state.drag && !active) return;
         const label = Rail.Render.text(section.center[0], section.center[1] - 0.16 / 1,
           section.name, {
             size: active ? 12 : 10, weight: active ? '700' : '600',
-            fill: active ? '#0f9d58' : '#5b6b7c', halo: true,
+            fill: active ? palette.sectionActive : palette.sectionLabel, halo: true,
           }, g);
         layerOverlay.appendChild(label);
       }
@@ -740,18 +805,19 @@
   function drawActiveRoute(g) {
     const route = activeRoute();
     if (!route) return;
+    const palette = canvasTheme();
     const path = (route.path || []).map(function (p) { return [p[0], p[1]]; });
     if (path.length >= 2) {
       layerOverlay.appendChild(Rail.Render.poly(path,
-        { color: '#e0245e', width: 7, opacity: 0.35 }, g));
+        { color: palette.route, width: 7, opacity: 0.35 }, g));
       layerOverlay.appendChild(Rail.Render.poly(path,
-        { color: '#e0245e', width: 1.6, opacity: 0.85, dash: (5 / g) + ' ' + (4 / g) }, g));
+        { color: palette.route, width: 1.6, opacity: 0.85, dash: (5 / g) + ' ' + (4 / g) }, g));
     }
     const signal = elementById(route.signal);
     if (signal) {
       layerOverlay.appendChild(mkSvg('circle', {
         cx: signal.x, cy: signal.y, r: 0.55, fill: 'none',
-        stroke: '#e0245e', 'stroke-width': String(2.4 / g),
+        stroke: palette.route, 'stroke-width': String(2.4 / g),
       }));
     }
     (route.switches || []).forEach(function (item) {
@@ -759,15 +825,15 @@
       if (!sw) return;
       layerOverlay.appendChild(mkSvg('circle', {
         cx: sw.x, cy: sw.y, r: 0.42,
-        fill: item.pos === 'minus' ? '#fdecea' : '#e8f6ee',
-        stroke: item.pos === 'minus' ? '#c0392b' : '#1f9d55',
+        fill: item.pos === 'minus' ? palette.routeMinusFill : palette.routePlusFill,
+        stroke: item.pos === 'minus' ? palette.routeMinus : palette.routePlus,
         'stroke-width': String(2 / g),
       }));
       const label = mkSvg('text', {
         x: sw.x, y: sw.y - 0.55 / 1, 'font-size': String(0.55),
-        'text-anchor': 'middle', fill: item.pos === 'minus' ? '#c0392b' : '#1f9d55',
+        'text-anchor': 'middle', fill: item.pos === 'minus' ? palette.routeMinus : palette.routePlus,
         'font-weight': '700', 'font-family': "'Segoe UI', Arial, sans-serif",
-        'paint-order': 'stroke', stroke: '#ffffff', 'stroke-width': String(0.18),
+        'paint-order': 'stroke', stroke: palette.routeHalo, 'stroke-width': String(0.18),
       });
       label.textContent = item.pos === 'minus' ? '−' : '+';
       layerOverlay.appendChild(label);
@@ -1282,7 +1348,12 @@
     } else if (spec.type === 'color') {
       input = document.createElement('input');
       input.type = 'color';
-      input.value = value || '#10202e';
+      let colorValue = value || '#10202e';
+      if (String(colorValue).toLowerCase() === '#10202e'
+        && document.documentElement.getAttribute('data-theme') === 'dark') {
+        colorValue = Rail.Render.THEME.text;
+      }
+      input.value = colorValue;
       input.addEventListener('input', function () { onChange(input.value); });
     } else if (spec.type === 'number') {
       input = document.createElement('input');
@@ -2288,9 +2359,15 @@
     const ordered = elements().slice().sort(function (a, b2) {
       return Rail.zOf(a.type) - Rail.zOf(b2.type);
     });
-    ordered.forEach(function (el) {
-      root.appendChild(Rail.Render.elementNode(el, g));
-    });
+    const previousTheme = Rail.Render.currentTheme ? Rail.Render.currentTheme() : 'light';
+    if (Rail.Render.setTheme) Rail.Render.setTheme('light');
+    try {
+      ordered.forEach(function (el) {
+        root.appendChild(Rail.Render.elementNode(el, g));
+      });
+    } finally {
+      if (Rail.Render.setTheme) Rail.Render.setTheme(previousTheme);
+    }
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
       + new XMLSerializer().serializeToString(root);
   }
@@ -3183,6 +3260,9 @@
       boardObserver = new ResizeObserver(function () { measureBoard(); renderGrid(); });
       boardObserver.observe(svg);
     }
+    document.addEventListener('station-theme-change', function (event) {
+      applyCanvasTheme(event && event.detail ? event.detail.theme : null);
+    });
     window.addEventListener('beforeunload', function (event) {
       if (!state.dirty) return undefined;
       event.preventDefault();
@@ -3224,6 +3304,10 @@
       return;
     }
     Rail.setCatalog(state.catalog);
+    if (Rail.Render && Rail.Render.setTheme) {
+      Rail.Render.setTheme(document.documentElement.getAttribute('data-theme') === 'dark'
+        ? 'dark' : 'light');
+    }
     state.scheme = window.SCHEME_RECORD;
     state.savedJson = contentSnapshot();
     state.grid = !!(state.scheme.view && state.scheme.view.grid);

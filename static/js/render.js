@@ -9,22 +9,52 @@ window.Rail = window.Rail || {};
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  const THEME = {
-    rail: '#1f2933',
-    text: '#10202e',
-    muted: '#5b6b7c',
-    accent: '#b45309',
-    platformFill: '#e8eef5',
-    platformStroke: '#8fa3b8',
-    freightFill: '#eef1e6',
-    freightStroke: '#a8a67f',
-    mast: '#33475b',
-    head: '#22303d',
-    headEdge: '#0d151c',
-    gridLine: '#eef2f7',
-    boundary: '#8b6cc1',
-    insulation: '#b23a48',
+  const THEMES = {
+    light: {
+      rail: '#1f2933',
+      text: '#10202e',
+      muted: '#5b6b7c',
+      accent: '#b45309',
+      platformFill: '#e8eef5',
+      platformStroke: '#8fa3b8',
+      freightFill: '#eef1e6',
+      freightStroke: '#a8a67f',
+      mast: '#33475b',
+      head: '#22303d',
+      headEdge: '#0d151c',
+      gridLine: '#eef2f7',
+      boundary: '#8b6cc1',
+      boundaryText: '#7b5bb5',
+      insulation: '#b23a48',
+      background: '#ffffff',
+    },
+    dark: {
+      rail: '#d6e2ef',
+      text: '#e8f1fb',
+      muted: '#a3b6ca',
+      accent: '#f0a34a',
+      platformFill: '#223449',
+      platformStroke: '#4f6d8d',
+      freightFill: '#2c3525',
+      freightStroke: '#74805c',
+      mast: '#9db2c8',
+      head: '#27394c',
+      headEdge: '#09121b',
+      gridLine: '#1e2b3b',
+      boundary: '#a689e8',
+      boundaryText: '#b9a0f2',
+      insulation: '#e0606f',
+      background: '#0f151e',
+    },
   };
+
+  const THEME = Object.assign({}, THEMES.light);
+  let activeTheme = 'light';
+
+  function setTheme(name) {
+    activeTheme = name === 'dark' ? 'dark' : 'light';
+    Object.assign(THEME, THEMES[activeTheme]);
+  }
 
   const TRACK_STYLE = {
     main: { w: 3.4, dash: null },
@@ -115,7 +145,7 @@ window.Rail = window.Rail || {};
       fill: o.fill || THEME.text,
       'font-weight': o.weight || '400',
       'paint-order': 'stroke',
-      stroke: '#ffffff',
+      stroke: THEME.background,
       'stroke-width': round((o.halo === false ? 0 : 3.5) / g),
       'stroke-linejoin': 'round',
       'xml:space': 'preserve',
@@ -274,8 +304,8 @@ window.Rail = window.Rail || {};
     const out = [];
     const x = +el.x, y = +el.y;
     out.push(line([x, y - 0.34], [x, y + 0.34], { width: 3.4, color: THEME.insulation }, g));
-    out.push(circle(x - 0.26, y, 1.8, { fill: '#fff', stroke: THEME.insulation, width: 1.4 }, g));
-    out.push(circle(x + 0.26, y, 1.8, { fill: '#fff', stroke: THEME.insulation, width: 1.4 }, g));
+    out.push(circle(x - 0.26, y, 1.8, { fill: THEME.background, stroke: THEME.insulation, width: 1.4 }, g));
+    out.push(circle(x + 0.26, y, 1.8, { fill: THEME.background, stroke: THEME.insulation, width: 1.4 }, g));
     const label = String(Rail.prop(el, 'label', '') || '');
     if (label) out.push(text(x, y - 12 / g, label, { size: 10.5, fill: THEME.muted }, g));
     return out;
@@ -307,7 +337,7 @@ window.Rail = window.Rail || {};
     const label = String(Rail.prop(el, 'label', '') || '');
     if (label) {
       out.push(text(x + 6 / g, y + h / 2 + 15 / g, label,
-        { size: 10.5, anchor: 'start', fill: '#7b5bb5' }, g));
+        { size: 10.5, anchor: 'start', fill: THEME.boundaryText }, g));
     }
     return out;
   }
@@ -337,8 +367,10 @@ window.Rail = window.Rail || {};
     const align = Rail.prop(el, 'align', 'center');
     const anchor = { left: 'start', center: 'middle', right: 'end' }[align] || 'middle';
     const size = +Rail.prop(el, 'size', 14);
+    let color = Rail.prop(el, 'color', THEME.text);
+    if (String(color).toLowerCase() === '#10202e') color = THEME.text;
     out.push(text(x, y, Rail.prop(el, 'text', ''), {
-      size: size, anchor: anchor, fill: Rail.prop(el, 'color', THEME.text),
+      size: size, anchor: anchor, fill: color,
       weight: Rail.prop(el, 'bold', false) ? '700' : '400',
     }, g));
     return out;
@@ -368,6 +400,8 @@ window.Rail = window.Rail || {};
 
   Rail.Render = {
     THEME: THEME,
+    setTheme: setTheme,
+    currentTheme: function () { return activeTheme; },
     mk: mk,
     line: line,
     poly: poly,
